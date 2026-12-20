@@ -13,10 +13,19 @@ import java.nio.charset.StandardCharsets;
 import org.json.JSONObject;
 
 /** Foreground warm session. Sequential turns, durable stages and isolated native runtimes. */
-public final class VoiceActivity extends Activity {
+public class VoiceActivity extends Activity {
+    @Override public android.content.SharedPreferences getPreferences(int mode){return getSharedPreferences("VoiceActivity",mode);}
+    private final VoiceToolRouter toolRouter = new VoiceToolRouter(java.util.List.of(
+            new WhatsAppVoiceTool(() -> WhatsAppNotificationListener.readLatest(this))));
     private VoiceScreen screen;
     private boolean handsfreeTurn, autoCapture, armOnResume, armingStandby;
     private VoiceFeedback feedback;
+    private final BackgroundCaptureStart autoStart=new BackgroundCaptureStart();
+    private life.mosaic.audio.HeadsetAudio headset;
+    private boolean headsetRequired;
+    private void headsetFailure(){feedback.cancel();if(active)finish("error","ניתוב האוזניות אבד · הפנייה הופסקה");}
+
+    private String wakeTimingId="";
     private boolean serviceProbeRunning;
     private android.app.AlertDialog feedbackPreviewDialog;
     private void dismissFeedbackPreview(){if(feedbackPreviewDialog!=null){feedbackPreviewDialog.dismiss();feedbackPreviewDialog=null;}}
@@ -33,7 +42,7 @@ public final class VoiceActivity extends Activity {
         feedbackPreviewDialog.show();
     }
     private boolean locked(){return ((android.app.KeyguardManager)getSystemService(KEYGUARD_SERVICE)).isDeviceLocked();}
-    private final BroadcastReceiver handsfreeChanged=new BroadcastReceiver(){public void onReceive(Context c,Intent i){if(TurnForegroundService.STOPPED.equals(i.getAction())){if(active)finish("cancelled","הפנייה נעצרה דרך ההתראה או מגבלת הזמן");else if(handsfreeTurn)endHandsFree(false);}controls(!active);}};
+    private final BroadcastReceiver handsfreeChanged=new BroadcastReceiver(){public void onReceive(Context c,Intent i){if(Intent.ACTION_SCREEN_OFF.equals(i.getAction())&&toolTurn){answer.setText("");response="";if(active&&agentStatus==VoiceTool.Status.OK)finish("cancelled","הקראת מידע פרטי נעצרה בכיבוי המסך");}if(TurnForegroundService.STOPPED.equals(i.getAction())){if(active)finish("cancelled","הפנייה נעצרה דרך ההתראה או מגבלת הזמן");else if(handsfreeTurn)endHandsFree(false);}controls(!active);}};
     private boolean canRunTurn(){return foreground||(handsfreeTurn&&TurnForegroundService.active());}
     private void wakeSetup(){
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},75);return;}
@@ -41,14 +50,16 @@ public final class VoiceActivity extends Activity {
         try{startActivityForResult(new Intent().setComponent(new ComponentName(HandsFreeController.COMPANION,HandsFreeController.COMPANION+".WakeSetupActivity")),78);}
         catch(Exception e){status.setText("נדרש עדכון חבילת Zipformer להפעלה בלי מגע");}
     }
-    private void acceptWake(Intent intent){if(HandsFreeController.consume(intent)){dismissFeedbackPreview();handsfreeTurn=true;autoCapture=true;setShowWhenLocked(true);setTurnScreenOn(true);}}
-    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);acceptWake(intent);if(foreground&&autoCapture&&!active){autoCapture=false;readyCapture();}}
+    private void acceptWake(Intent intent){if(HandsFreeController.consume(intent)){wakeTimingId=HandsFreeController.timingId();headsetRequired=HeadsetRouteService.required(this);headset=HeadsetRouteService.current();HandsFreeController.stopAck();feedback.headset(headset,headsetRequired);dismissFeedbackPreview();handsfreeTurn=true;autoCapture=true;setShowWhenLocked(true);setTurnScreenOn(!headsetRequired);HandsFreeController.mark(this,wakeTimingId,HandsFreeController.TimingPoint.TURN_INTENT_ACCEPTED,SystemClock.elapsedRealtime());}}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);acceptWake(intent);scheduleAutoCapture();}
 
     private final Handler main=new Handler(Looper.getMainLooper());
     private TextView asr,llm,tts,transcript,answer,status;private Button talk,stop,setup,export,archive,warm,notificationAccess,notificationCheck;private CheckBox beam2,zipformer;
     private ProgressBar asrProgress,llmProgress,ttsProgress;
-    private volatile boolean recording;private boolean active,foreground,prewarming,prepared,toolTurn;
+    private volatile boolean recording;private boolean active,foreground,prewarming,prepared,toolTurn,agentToolUsed;
+    private VoiceTool.Status agentStatus;
     private volatile AudioRecord recorder;
+    private volatile CaptureGate captureGate;
     private static final class Worker {Messenger remote;ServiceConnection connection;boolean bound;}
     private final java.util.Map<String,Worker> workers=new java.util.HashMap<>();
     private String sessionId=java.util.UUID.randomUUID().toString();
@@ -57,7 +68,7 @@ public final class VoiceActivity extends Activity {
     private long turnStart,stageStart;private int selectedBeam=life.mosaic.models.VoiceAsrBeam.BASELINE;private String selectedAsrEngine=life.mosaic.models.VoiceAsrBackend.WHISPER,stage="idle",recognized="",response="";
     private File journal,audioFile;private Runnable deadline;private WorkerRelease pendingRelease;
     private final Runnable clock=new Runnable(){public void run(){if(active){status.setText("שלב: "+label(stage)+" · "+((SystemClock.elapsedRealtime()-stageStart)/1000)+" שניות · כולל: "+((SystemClock.elapsedRealtime()-turnStart)/1000)+" שניות\n"+(journal==null?"":journal.getName()));screen.tick(SystemClock.elapsedRealtime()-turnStart);main.postDelayed(this,1000);}}};
-    @Override public void onCreate(Bundle saved){super.onCreate(saved);screen=new VoiceScreen(this);feedback=new VoiceFeedback(this);acceptWake(getIntent());IntentFilter handsfreeFilter=new IntentFilter(HandsFreeController.CHANGED);handsfreeFilter.addAction(TurnForegroundService.STOPPED);registerReceiver(handsfreeChanged,handsfreeFilter,Context.RECEIVER_NOT_EXPORTED);
+    @Override public void onCreate(Bundle saved){super.onCreate(saved);screen=new VoiceScreen(this);feedback=new VoiceFeedback(this);acceptWake(getIntent());IntentFilter handsfreeFilter=new IntentFilter(HandsFreeController.CHANGED);handsfreeFilter.addAction(TurnForegroundService.STOPPED);handsfreeFilter.addAction(Intent.ACTION_SCREEN_OFF);registerReceiver(handsfreeChanged,handsfreeFilter,Context.RECEIVER_NOT_EXPORTED);
         asr=screen.asr;llm=screen.llm;tts=screen.tts;transcript=screen.transcript;answer=screen.answer;status=screen.status;
         talk=screen.talk;stop=screen.stop;setup=screen.setup;export=screen.export;archive=screen.archive;warm=screen.warm;
         notificationAccess=screen.notificationAccess;notificationCheck=screen.notificationCheck;beam2=screen.beam2;zipformer=screen.zipformer;
@@ -83,22 +94,57 @@ public final class VoiceActivity extends Activity {
         stop.setOnClickListener(v->{if(recording)stopMic();else if(active)finish("cancelled","הפעולה בוטלה");});
         export.setOnClickListener(v->{if(journal!=null&&journal.isFile())startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/x-ndjson").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,journal.getName()),72);});controls(true);
         screen.assistantButton.setOnClickListener(v->startActivityForResult(new Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS),77));
-        screen.handsfreeButton.setOnClickListener(v->{if(HandsFreeController.enabled())HandsFreeController.stop(this,"ההאזנה הופסקה לפי בקשה");else wakeSetup();});
+        screen.handsfreeButton.setOnClickListener(v->{if(HandsFreeController.persistent(this)||HandsFreeController.enabled())HandsFreeController.disable(this,"ההאזנה הקבועה הופסקה לפי בקשה");else wakeSetup();controls(!active);});
         screen.wakeExport.setOnClickListener(v->startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/x-ndjson").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"mosaic-handsfree-status.jsonl"),76));
+        screen.headsetMode.setChecked(HeadsetRouteService.required(this));
+        screen.headsetMode.setOnCheckedChangeListener((button,checked)->{
+            if(locked()||active)return;
+            HandsFreeController.stop(this,"מקור ההאזנה השתנה · מכין חיבור מחדש");
+            getSharedPreferences("handsfree",0).edit().putBoolean("headset_mode",checked).commit();
+            HandsFreeController.restore(this);controls(!active);
+        });
+        HandsFreeController.stopHeadsetTurn=this::headsetFailure;
         screen.feedbackPreview.setOnClickListener(v->previewFeedback());
+        screen.personalCommands.setOnClickListener(v->{if(!active&&foreground&&!locked()&&!serviceProbeRunning)startActivity(new Intent(this,PersonalCommandsActivity.class));});
         screen.serviceProbe.setOnClickListener(v->{if(serviceProbeRunning){finishServiceProbe(false);return;}if(active||locked()||HandsFreeController.enabled()||!foreground)return;serviceProbeRunning=true;controls(true);try{TurnForegroundService.start(this);pollServiceProbe(0,SystemClock.elapsedRealtime()+3000);}catch(Exception error){finishServiceProbe(false);}});
         String previous=getPreferences(0).getString("journal","");if(!previous.isEmpty()){File file=new File(new File(getFilesDir(),"voice-turns"),previous);if(file.isFile())journal=file;}
         if(!locked()){transcript.setText(getPreferences(0).getString("transcript",""));answer.setText(getPreferences(0).getString("answer",""));status.setText(getPreferences(0).getString("result","כל שלב מוצג בנפרד. התמליל, התשובה והיומן נשמרים מקומית."));}
         if(getPreferences(0).getBoolean("active",false)&&journal!=null){status.setText("השיחה הקודמת הופרעה. היומן והאודיו שכבר נשמרו נשארו במכשיר.\n"+journal.getName());getPreferences(0).edit().putBoolean("active",false).apply();}
+        scheduleAutoCapture();
+    }
+    private void scheduleAutoCapture(){
+        if(!handsfreeTurn||!autoCapture||active)return;
+        long ticket=autoStart.request();if(ticket==0)return;
+        try{
+            if(!TurnForegroundService.expected()){
+                HandsFreeController.mark(this,wakeTimingId,HandsFreeController.TimingPoint.TURN_SERVICE_REQUESTED,SystemClock.elapsedRealtime());
+                TurnForegroundService.start(this);
+            }
+            pollAutoCapture(ticket,SystemClock.elapsedRealtime()+3000);
+        }catch(RuntimeException error){autoStart.cancel();autoCapture=false;HandsFreeController.status(this,"Android חסם התחלת שירות שיחה ברקע");endHandsFree(false);}
+    }
+    private void pollAutoCapture(long ticket,long deadline){
+        BackgroundCaptureStart.Result result=autoStart.observe(ticket,
+            handsfreeTurn&&autoCapture&&!active&&!isFinishing()&&HandsFreeController.requested(),
+            TurnForegroundService.active(),SystemClock.elapsedRealtime()>=deadline);
+        if(result==BackgroundCaptureStart.Result.WAIT){main.postDelayed(()->pollAutoCapture(ticket,deadline),50);return;}
+        if(result==BackgroundCaptureStart.Result.STALE)return;
+        autoCapture=false;
+        if(result==BackgroundCaptureStart.Result.ABORT){HandsFreeController.status(this,"שירות השיחה לא אושר בזמן או שהפנייה נעצרה");if(handsfreeTurn)endHandsFree(false);return;}
+        HandsFreeController.mark(this,wakeTimingId,HandsFreeController.TimingPoint.TURN_SERVICE_ACTIVE,SystemClock.elapsedRealtime());
+        readyCapture();
     }
     private void readyCapture(){
-        if(!foreground||!handsfreeTurn||active)return;
+        if(!handsfreeTurn||active)return;
+        if(!TurnForegroundService.active()){autoCapture=true;scheduleAutoCapture();return;}
         if(HandsFreeController.session().isEmpty()||(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)){HandsFreeController.status(this,"יש להכין האזנה עם התראת עצירה מתוך מוזאיק");endHandsFree(false);return;}
-        try{TurnForegroundService.start(this);}catch(Exception error){HandsFreeController.status(this,"Android חסם שיחה כשהמסך כבוי");endHandsFree(false);return;}
-        HandsFreeController.status(this,"משוב מוכן · אני פה, דבר אליי");
-        feedback.play("ready",ok->{if(!handsfreeTurn||active)return;if(!ok||!TurnForegroundService.active()){endHandsFree(false);return;}HandsFreeController.status(this,"מוכן לבקשה · אפשר לדבר עכשיו");main.postDelayed(()->{if(canRunTurn()&&handsfreeTurn&&!active)begin(false);},100);});
+        if(headsetRequired&&headset==null){endHandsFree(false);return;}
+        HandsFreeController.status(this,"מכין מיקרופון לבקשה");
+        begin(false);
     }
-    private void prepareStandby(){armingStandby=true;HandsFreeController.stop(this,"מכין הפעלה ללא מסך ומשוב קולי · הכנה חד־פעמית להפעלה");begin(true);if(!active){armingStandby=false;HandsFreeController.stop(this,"הכנת ההאזנה לא התחילה; יש לבדוק אבחון");}}
+    private void prepareStandby(){if(!HandsFreeController.optIn(this)){status.setText("לא ניתן לשמור בחירת האזנה קבועה");return;}armingStandby=true;HandsFreeController.stop(this,"מכין הפעלה ללא מסך ומשוב קולי · הכנה חד־פעמית להפעלה");
+        if(FeedbackClips.valid(getFilesDir())){HandsFreeController.verifiedSession(java.util.UUID.randomUUID().toString());armingStandby=false;HandsFreeController.arm(this);controls(true);return;}
+        begin(true);if(!active){armingStandby=false;HandsFreeController.stop(this,"הכנת ההאזנה לא התחילה; יש לבדוק אבחון");}}
     private void pollServiceProbe(int completed,long deadline){
         if(!serviceProbeRunning)return;
         if(!foreground||locked()){finishServiceProbe(false);return;}
@@ -111,15 +157,16 @@ public final class VoiceActivity extends Activity {
     private void speakPhase(String cue)throws Exception{
         if(!handsfreeTurn||prewarming)return;final int id=turn;long started=SystemClock.elapsedRealtime();
         event(new JSONObject().put("type","feedback_start").put("cue",cue));
-        feedback.play(cue,ok->{if(!active||turn!=id)return;try{event(new JSONObject().put("type","feedback_end").put("cue",cue).put("played",ok).put("elapsed_ms",SystemClock.elapsedRealtime()-started));}catch(Exception e){finish("error","לא ניתן לתעד משוב קולי");return;}if(!ok)HandsFreeController.status(this,"משוב קולי לא הושמע · בדוק עוצמת מדיה ואבחון");});
+        feedback.play(cue,ok->{if(!active||turn!=id)return;try{event(new JSONObject().put("type","feedback_end").put("cue",cue).put("played",ok).put("elapsed_ms",SystemClock.elapsedRealtime()-started));}catch(Exception e){finish("error","לא ניתן לתעד משוב קולי");return;}if(!ok)HandsFreeController.status(this,"משוב קולי לא הושמע · בדוק עוצמת מדיה ואבחון");
+            if(headsetRequired&&cue.equals("received")&&!stage.equals("tts"))HeadsetRouteService.stop(this);});
     }
     private void endHandsFree(boolean success){
-        handsfreeTurn=false;autoCapture=false;
-        Runnable leave=()->{MosaicSessionService.close();setShowWhenLocked(false);setTurnScreenOn(false);if(locked())moveTaskToBack(true);};
-        if(success){feedback.cancel();if((foreground||TurnForegroundService.active())&&HandsFreeController.requested())HandsFreeController.arm(this);else TurnForegroundService.stop(this);leave.run();}
-        else{HandsFreeController.stop(this,"הפנייה נעצרה · יש להפעיל האזנה שוב");feedback.play("error",ok->leave.run());}
+        autoStart.cancel();handsfreeTurn=false;autoCapture=false;
+        Runnable leave=()->{MosaicSessionService.close();setShowWhenLocked(false);setTurnScreenOn(false);if(this instanceof HeadsetTurnActivity)finish();else if(locked())moveTaskToBack(true);};
+        if(success){feedback.cancel();if((foreground||TurnForegroundService.active())&&HandsFreeController.requested())HandsFreeController.arm(this);else {TurnForegroundService.stop(this);HandsFreeController.recover(this);}leave.run();}
+        else{HandsFreeController.stop(this,"הפנייה נעצרה · האזנה קבועה תתחדש כשהתנאים יאפשרו");if(HandsFreeController.persistent(this))feedback.errorTone(leave);else if(!headsetRequired)feedback.play("error",ok->leave.run());else leave.run();HandsFreeController.recover(this);}
     }
-    private void requestMic(){if(active||!foreground)return;if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},73);return;}begin();}
+    private void requestMic(){if(active||!foreground)return;headsetRequired=false;headset=null;feedback.headset(null,false);if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},73);return;}begin();}
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){super.onRequestPermissionsResult(code,permissions,results);if(code==79){if(results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED)wakeSetup();else status.setText("נדרשת הרשאת התראה גלויה לעצירת שיחה ללא מסך");return;}if(code==75){if(results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED)wakeSetup();return;}if(code==73||code==74){if(results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED&&foreground)begin(code==74);else{status.setText("לא אושרה הרשאת מיקרופון");screen.problem();controls(!active);}}}
     private void begin(){begin(false);}
     private void begin(boolean warming){if(active||!canRunTurn())return;
@@ -133,27 +180,49 @@ public final class VoiceActivity extends Activity {
             if(!new File(getExternalFilesDir(null),"blue-voice/manifest.json").isFile())throw new IOException("הכן את חבילת BlueTTS דרך ‘הכנת הקול’ תחילה");
             File folder=new File(getFilesDir(),"voice-turns");if(!folder.isDirectory()&&!folder.mkdirs())throw new IOException("לא ניתן לשמור שיחה");
             String id="voice-"+System.currentTimeMillis()+"-"+java.util.UUID.randomUUID();journal=new File(folder,id+".jsonl");audioFile=new File(folder,id+".pcm");
-            turnStart=SystemClock.elapsedRealtime();selectedAsrEngine=zipformer.isChecked()?life.mosaic.models.VoiceAsrBackend.ZIPFORMER:life.mosaic.models.VoiceAsrBackend.WHISPER;selectedBeam=beam2.isChecked()?life.mosaic.models.VoiceAsrBeam.EXPERIMENT:life.mosaic.models.VoiceAsrBeam.BASELINE;active=true;toolTurn=false;turn++;recognized="";response="";transcript.setText("");answer.setText("");
+            turnStart=SystemClock.elapsedRealtime();selectedAsrEngine=zipformer.isChecked()?life.mosaic.models.VoiceAsrBackend.ZIPFORMER:life.mosaic.models.VoiceAsrBackend.WHISPER;selectedBeam=beam2.isChecked()?life.mosaic.models.VoiceAsrBeam.EXPERIMENT:life.mosaic.models.VoiceAsrBeam.BASELINE;active=true;toolTurn=false;agentToolUsed=false;agentStatus=null;turn++;recognized="";response="";transcript.setText("");answer.setText("");
             asr.setText("1 · תמלול — ממתין");llm.setText("2 · תשובת מודל — ממתין");tts.setText("3 · הקראה — ממתין");
             asr.setTextColor(VoiceScreen.MUTED);llm.setTextColor(VoiceScreen.MUTED);tts.setTextColor(VoiceScreen.MUTED);
             event(new JSONObject().put("type","start").put("experiment",selectedAsrEngine.equals(life.mosaic.models.VoiceAsrBackend.ZIPFORMER)?"ASR-30 / VOICE-07":"ASR-26 / VOICE-05").put("build",BuildConfig.VERSION_NAME).put("asr_engine",selectedAsrEngine).put("asr_package_version",getPackageManager().getPackageInfo(life.mosaic.models.VoiceAsrBackend.packageName(selectedAsrEngine),0).versionName).put("android_fingerprint",Build.FINGERPRINT).put("sample_rate",16000).put("beam",selectedBeam).put("llm_model_sha256",ModelSpec.SHA256).put("dispatch_sha256",ModelSpec.DISPATCH_SHA256).put("tts_renikud_revision",TtsPack.REV).put("interaction_experiment",handsfreeTurn||armingStandby?"ASR-34 / VOICE-12":"manual").put("standby_activation_prepare",armingStandby).put("activation",handsfreeTurn?"local_wake":"touch").put("mode",handsfreeTurn?(warming?"handsfree_prepare":"handsfree_request"):(warming?"foreground_sequential_prepare":"foreground_push_to_talk")).put("foreground_session",sessionId));
             if(!getPreferences(0).edit().putBoolean("active",true).putString("journal",journal.getName()).putString("transcript","").putString("answer","").putString("result","השיחה התחילה ללא תוצאה סופית").commit())throw new IOException("לא ניתן לשמור מצב שיחה");
-            controls(false);getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            HandsFreeController.turnRunning(true);controls(false);if(!headsetRequired)getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             if(warming){transition("asr","מכין מנוע תמלול…");Bundle data=new Bundle();data.putBoolean("prepare",true);bind(asrIntent(),data,120000);return;}
             transition("capture","מקשיב…");
             int min=AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);if(min<=0)throw new IOException("המיקרופון אינו זמין");
-            AudioRecord mic=new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(min*2,8192));
+            AudioRecord mic=new AudioRecord(headsetRequired?MediaRecorder.AudioSource.VOICE_COMMUNICATION:MediaRecorder.AudioSource.VOICE_RECOGNITION,16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(min*2,8192));
             if(mic.getState()!=AudioRecord.STATE_INITIALIZED){mic.release();throw new IOException("המיקרופון לא נפתח");}
-            recorder=mic;recording=true;stop.setText("סיום משפט");int idTurn=turn;File target=audioFile;
-            main.postDelayed(()->{if(active&&turn==idTurn&&recording)stopMic();},12000);
+            if(headsetRequired){if(headset==null){mic.release();throw new IOException("Headset route unavailable");}try{headset.prefer(getSystemService(AudioManager.class),mic);}catch(Exception routeError){mic.release();throw routeError;}}
+            recorder=mic;recording=true;captureGate=new CaptureGate(handsfreeTurn);stop.setText(handsfreeTurn?"ביטול הפעולה":"סיום משפט");int idTurn=turn;File target=audioFile;
+            if(!handsfreeTurn)main.postDelayed(()->{if(active&&turn==idTurn&&recording)stopMic();},12000);
             new Thread(()->capture(mic,target,idTurn),"mosaic-voice-capture").start();
         }catch(Exception e){if(active)finish("error",e.getMessage());else{status.setText(e.getMessage());screen.problem();if(handsfreeTurn)endHandsFree(false);controls(true);}}
     }
     private void capture(AudioRecord mic,File target,int idTurn){
+        final String timing=handsfreeTurn?wakeTimingId:"";
+        final CaptureGate gate=captureGate;
         byte[] pcm=null;Throwable failure=null;
         try(FileOutputStream output=new FileOutputStream(target)){
-            if(!recording||turn!=idTurn)return;mic.startRecording();short[] block=new short[1024];ByteBuffer bytes=ByteBuffer.allocate(2048).order(ByteOrder.LITTLE_ENDIAN);int count=0;SpeechEndpoint endpoint=new SpeechEndpoint();
-            while(recording&&turn==idTurn&&count<192000){int n=mic.read(block,0,Math.min(block.length,192000-count),AudioRecord.READ_BLOCKING);if(n<=0){if(!recording)break;throw new IOException("Microphone read failed: "+n);}bytes.clear();for(int i=0;i<n;i++)bytes.putShort(block[i]);output.write(bytes.array(),0,n*2);count+=n;if(handsfreeTurn&&endpoint.accept(block,n)){recording=false;break;}}
+            if(!recording||turn!=idTurn)return;mic.startRecording();
+            if(mic.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IOException("Microphone did not start");
+            if(headsetRequired)headset.awaitInput(getSystemService(AudioManager.class),mic);
+            final long recordingAt=SystemClock.elapsedRealtime();
+            main.post(()->{
+                HandsFreeController.mark(this,timing,HandsFreeController.TimingPoint.CAPTURE_RECORDING_STARTED,recordingAt);
+                if(timing.isEmpty()||!active||turn!=idTurn||gate.cancelled())return;
+                HandsFreeController.mark(this,timing,HandsFreeController.TimingPoint.READY_REQUESTED,SystemClock.elapsedRealtime());
+                feedback.play("ready",at->HandsFreeController.mark(this,timing,HandsFreeController.TimingPoint.READY_PLAYBACK_HEAD,at),gate::ready,ok->{
+                    if(!active||turn!=idTurn||gate.cancelled())return;
+                    if(!ok||!TurnForegroundService.active()){gate.cancel();finish("error","משוב המוכנות או שירות השיחה אינם זמינים");return;}
+                    HandsFreeController.mark(this,timing,HandsFreeController.TimingPoint.READY_COMPLETED,SystemClock.elapsedRealtime());
+                    HandsFreeController.status(this,"מוכן לבקשה · אפשר לדבר עכשיו");stop.setText("סיום משפט");
+                    main.postDelayed(()->{if(active&&turn==idTurn&&recording)stopMic();},12000);
+                });
+            });
+            short[] block=new short[1024];ByteBuffer bytes=ByteBuffer.allocate(2048).order(ByteOrder.LITTLE_ENDIAN);int count=0;SpeechEndpoint endpoint=new SpeechEndpoint();
+            while(recording&&turn==idTurn&&!gate.cancelled()&&count<192000){int n=mic.read(block,0,Math.min(block.length,192000-count),AudioRecord.READ_BLOCKING);if(n<=0){if(!recording)break;throw new IOException("Microphone read failed: "+n);}
+                if(headsetRequired)headset.requireInput(getSystemService(AudioManager.class),mic);
+                if(!gate.accepting()){if(SystemClock.elapsedRealtime()-recordingAt>15000)throw new IOException("Ready feedback timed out");continue;}
+                bytes.clear();for(int i=0;i<n;i++)bytes.putShort(block[i]);output.write(bytes.array(),0,n*2);count+=n;if(handsfreeTurn&&endpoint.accept(block,n)){recording=false;break;}}
             output.getFD().sync();if(target.length()<16000)throw new IOException("דבר לפחות חצי שנייה");pcm=java.nio.file.Files.readAllBytes(target.toPath());
         }catch(Throwable e){failure=e;}finally{try{mic.stop();}catch(RuntimeException ignored){}mic.release();if(recorder==mic)recorder=null;}
         byte[] captured=pcm;Throwable error=failure;main.post(()->{if(!active||turn!=idTurn)return;recording=false;if(error!=null){finish("error",error.toString());return;}
@@ -164,7 +233,7 @@ public final class VoiceActivity extends Activity {
     private Intent asrIntent(){return new Intent().setComponent(new ComponentName(
             life.mosaic.models.VoiceAsrBackend.packageName(selectedAsrEngine),
             life.mosaic.models.VoiceAsrBackend.serviceName(selectedAsrEngine)));}
-    private void stopMic(){recording=false;AudioRecord mic=recorder;if(mic!=null)try{mic.stop();}catch(RuntimeException ignored){}stop.setText("ביטול הפעולה");}
+    private void stopMic(){recording=false;CaptureGate gate=captureGate;if(gate!=null)gate.cancel();AudioRecord mic=recorder;if(mic!=null)try{mic.stop();}catch(RuntimeException ignored){}stop.setText("ביטול הפעולה");}
     private void transition(String next,String text)throws Exception{
         if(handsfreeTurn&&!prewarming&&next.equals("asr"))speakPhase("received");
         stage=next;stageStart=SystemClock.elapsedRealtime();event(new JSONObject().put("type","phase").put("stage",stage).put("state","running"));
@@ -172,12 +241,18 @@ public final class VoiceActivity extends Activity {
         asrProgress.setVisibility(stage.equals("capture")||stage.equals("asr")?android.view.View.VISIBLE:android.view.View.GONE);llmProgress.setVisibility(stage.equals("llm")?android.view.View.VISIBLE:android.view.View.GONE);ttsProgress.setVisibility(stage.equals("tts")?android.view.View.VISIBLE:android.view.View.GONE);
         android.util.Log.i("MosaicVoice","stage="+stage+" state=running turn="+turn);stop.setText(recording?"סיום משפט":"ביטול הפעולה");
     }
-    private void bind(Intent intent,Bundle data,long budget){data.putString("foreground_session",sessionId);final int token=++bindToken;final int id=turn;final String expected=stage;
+    private void bind(Intent intent,Bundle data,long budget){
+        if(headsetRequired&&!prewarming&&stage.equals("tts")){
+            if(HeadsetRouteService.current()==null){final int pendingTurn=turn;HeadsetRouteService.ensure(this,()->{if(active&&turn==pendingTurn&&stage.equals("tts"))bind(intent,data,budget);});return;}
+            headset=HeadsetRouteService.current();feedback.headset(headset,true);headset.put(data);
+        }
+        data.putString("foreground_session",sessionId);final int token=++bindToken;final int id=turn;final String expected=stage;
         Worker worker=workers.get(expected);if(worker==null){worker=new Worker();workers.put(expected,worker);}final Worker selected=worker;
         Messenger reply=new Messenger(new Handler(Looper.getMainLooper(),msg->{if(!active||turn!=id||bindToken!=token||!stage.equals(expected))return true;
-            if(msg.what==1){}else if(msg.what==4)completeStage(msg.getData());else if(msg.what==5){try{JSONObject failure=new JSONObject().put("type","stage_end").put("stage",expected).put("state","error").put("elapsed_ms",SystemClock.elapsedRealtime()-stageStart);for(String key:msg.getData().keySet())failure.put(key,msg.getData().get(key));event(failure);}catch(Exception e){finish("error","לא ניתן לשמור יומן: "+e.getMessage());return true;}finish("error",msg.getData().getString("text","שגיאה"));}
-            else if(msg.what==3&&expected.equals("llm"))answer.setText(msg.getData().getString("text",""));
-            else {if(msg.getData().getBoolean("speech_playback",false))feedback.cancel();String phase=msg.getData().getString("text","");TextView card=expected.equals("asr")?asr:expected.equals("llm")?llm:tts;card.setText(label(expected)+" · "+phase);try{JSONObject detail=new JSONObject().put("type","phase_detail").put("stage",expected).put("phase",phase);for(String key:msg.getData().keySet())if(!key.equals("text"))detail.put(key,msg.getData().get(key));event(detail);}catch(Exception e){finish("error","לא ניתן לשמור יומן: "+e.getMessage());}}
+            if(msg.what==1){}else if(msg.what==4)completeStage(msg.getData());else if(msg.what==5){try{JSONObject failure=new JSONObject().put("type","stage_end").put("stage",expected).put("state","error").put("elapsed_ms",SystemClock.elapsedRealtime()-stageStart);for(String key:msg.getData().keySet())if(VoiceStagePrivacy.journalField(key,toolTurn))failure.put(key,msg.getData().get(key));event(failure);}catch(Exception e){finish("error","לא ניתן לשמור יומן: "+e.getMessage());return true;}finish("error",msg.getData().getString("text","שגיאה"));}
+            else if(msg.what==6&&expected.equals("llm"))handleAgentTool(msg.getData());
+            else if(msg.what==3&&expected.equals("llm")){} // Agent output is shown only after validated completion.
+            else {if(msg.getData().getBoolean("speech_playback",false))feedback.cancel();String phase=msg.getData().getString("text","");TextView card=expected.equals("asr")?asr:expected.equals("llm")?llm:tts;card.setText(label(expected)+" · "+phase);try{JSONObject detail=new JSONObject().put("type","phase_detail").put("stage",expected).put("phase",phase);for(String key:msg.getData().keySet())if(VoiceStagePrivacy.journalField(key,toolTurn))detail.put(key,msg.getData().get(key));event(detail);}catch(Exception e){finish("error","לא ניתן לשמור יומן: "+e.getMessage());}}
             return true;}));
         deadline=()->{if(active&&turn==id&&bindToken==token)finish("error","TIMEOUT — "+label(expected));};main.postDelayed(deadline,budget);
         android.os.Message request=android.os.Message.obtain(null,1);request.replyTo=reply;request.setData(data);
@@ -192,7 +267,7 @@ public final class VoiceActivity extends Activity {
     private void completeStage(Bundle data){String completed=stage;long elapsed=SystemClock.elapsedRealtime()-stageStart;
         try{
             JSONObject result=new JSONObject().put("type","stage_end").put("stage",stage).put("state","complete").put("elapsed_ms",elapsed);
-            for(String key:data.keySet())if(!key.equals("text")&&!(toolTurn&&("normalized_text".equals(key)||"answer".equals(key))))result.put(key,data.get(key));event(result);
+            for(String key:data.keySet())if(VoiceStagePrivacy.journalField(key,toolTurn))result.put(key,data.get(key));event(result);
             TextView card=stage.equals("asr")?asr:stage.equals("llm")?llm:tts;card.setText(label(stage)+" · הושלם · "+elapsed+" ms");card.setTextColor(VoiceScreen.SUCCESS);
             releaseStage();
             disposeWorker(completed,()->continueStage(completed,data));
@@ -208,25 +283,41 @@ public final class VoiceActivity extends Activity {
                 return;
             }
             if(completed.equals("asr")){if(!life.mosaic.models.VoiceAsrBackend.matchesResult(selectedAsrEngine,data.getString("asr_engine",null),selectedBeam,data.getInt("beam_size",life.mosaic.models.VoiceAsrBeam.BASELINE)))throw new IOException("מנוע התמלול החזיר זהות או הגדרת Beam שגויה; בדוק גרסאות");recognized=data.getString("transcript","");if(recognized.isBlank())throw new IOException("תמלול ריק");transcript.setText("אמרת: "+recognized);getPreferences(0).edit().putString("transcript",recognized).apply();
-                boolean whatsappRead=WhatsAppReadIntent.matches(recognized);
-                event(new JSONObject().put("type","intent_route").put("route",whatsappRead?"whatsapp_latest_notification":"conversation"));
-                if(whatsappRead){
-                    toolTurn=true;
-                    WhatsAppNotificationTool.Result result=WhatsAppNotificationListener.readLatest(this);
-                    event(new JSONObject().put("type","tool_invocation").put("tool",WhatsAppNotificationTool.ID)
-                            .put("status",result.status.name()).put("read_only",true));
-                    response=WhatsAppNotificationTool.spoken(result);
-                    answer.setText("מוזאיק: "+WhatsAppNotificationTool.displayed(result)); // ephemeral; do not save notification text to preferences
-                    llm.setText("2 · כלי מקומי: "+WhatsAppNotificationTool.ID+" · "+result.status.name());
-                    transition("tts","מכין הקראת התראה…");Bundle toolRequest=new Bundle();
-                    toolRequest.putString("answer",response);
-                    bind(new Intent(this,TtsService.class),toolRequest,240000);
-                    return;
-                }
-                transition("llm","פותח מודל…");Bundle request=new Bundle();request.putString("text",recognized);request.putBoolean("voice",true);request.putString("source_sha256",life.mosaic.models.ModelCopy.sha256(audioFile,()->false));bind(new Intent(this,LlmService.class),request,240000);}
-            else if(completed.equals("llm")){response=data.getString("answer","");if(response.isBlank())throw new IOException("תשובה ריקה");answer.setText("מוזאיק: "+response);getPreferences(0).edit().putString("answer",response).apply();transition("tts","מכין הקראה…");Bundle request=new Bundle();request.putString("answer",response);bind(new Intent(this,TtsService.class),request,240000);}
+                PersonalCommands dictionary=PersonalCommandStore.open(this).load();
+                event(new JSONObject().put("type","agent_start").put("selection","model").put("personal_hint",!AgentTools.personalHint(recognized,dictionary).isEmpty()));
+                transition("llm","המודל בוחר תשובה או כלי…");Bundle request=new Bundle();request.putString("text",recognized);
+                request.putBoolean("voice",true);request.putString("agent_hint",AgentTools.personalHint(recognized,dictionary));
+                request.putString("source_sha256",life.mosaic.models.ModelCopy.sha256(audioFile,()->false));bind(new Intent(this,LlmService.class),request,240000);}
+            else if(completed.equals("llm")){
+                if(toolTurn&&agentStatus==VoiceTool.Status.OK&&(locked()||!WhatsAppNotificationListener.hasAccess(this)))
+                    throw new IOException("הגישה למידע פרטי השתנתה; פתח את הטלפון ובדוק הרשאה לפני ניסיון נוסף");
+                response=data.getString("answer","");if(response.isBlank())throw new IOException("תשובה ריקה");
+                if(!toolTurn)event(new JSONObject().put("type","intent_route").put("route","conversation").put("source","model"));
+                answer.setText("מוזאיק: "+response);if(!toolTurn)getPreferences(0).edit().putString("answer",response).apply();
+                transition("tts","מכין הקראה…");Bundle request=new Bundle();request.putString("answer",toolTurn?SpokenLinks.forSpeech(response):response);
+                request.putBoolean("private_content",toolTurn&&agentStatus==VoiceTool.Status.OK);bind(new Intent(this,TtsService.class),request,240000);}
             else finish("complete","השיחה וההקראה הסתיימו");
         }catch(Exception e){finish("error",e.toString());}
+    }
+    private void handleAgentTool(Bundle data){
+        try{
+            if(prewarming||agentToolUsed||!canRunTurn())throw new IOException("בקשת כלי מחוץ לפנייה פעילה");
+            String callId=data.getString("agent_call_id","");String raw=data.getString("agent_arguments","");
+            if(!callId.matches("[a-f0-9-]{36}")||raw.length()>128)throw new IOException("בקשת כלי לא תקינה");
+            JSONObject arguments=new JSONObject(raw);
+            if(arguments.length()!=0||VoiceCommandText.blocked(VoiceCommandText.normalize(recognized)))throw new IOException("בקשת כלי לא מורשית");
+            String id=AgentTools.validate(data.getString("agent_function",""),java.util.Map.of());
+            VoiceTool tool=toolRouter.registered(id);
+            agentToolUsed=true;toolTurn=true;
+            event(new JSONObject().put("type","intent_route").put("route",tool.route()).put("source","model"));
+            VoiceTool.Result result=tool.execute();agentStatus=result.status;
+            event(new JSONObject().put("type","tool_invocation").put("tool",tool.id()).put("status",result.status.name()).put("read_only",true));
+            if(result.displayed.length()>1200)throw new IOException("תוצאת כלי מעבר לגבול");
+            Worker worker=workers.get("llm");if(worker==null||worker.remote==null)throw new IOException("מנוע המודל אינו מחובר");
+            Bundle returned=new Bundle();returned.putString("agent_call_id",callId);returned.putString("agent_status",result.status.name());returned.putString("agent_content",result.displayed);
+            android.os.Message message=android.os.Message.obtain(null,7);message.setData(returned);worker.remote.send(message);
+            llm.setText("2 · הכלי החזיר "+result.status.name()+" · המודל מרכיב תשובה");
+        }catch(Exception invalid){finish("error","בקשת הכלי לא הושלמה בבטחה; אפשר לנסות שוב או לנסח מחדש");}
     }
     private void releaseStage(){bindToken++;if(deadline!=null)main.removeCallbacks(deadline);deadline=null;}
     private void disposeWorker(String completed,Runnable next)throws Exception {
@@ -264,7 +355,7 @@ public final class VoiceActivity extends Activity {
         });pendingRelease.start();
     }
     private void clearWorkers(){if(pendingRelease!=null){pendingRelease.cancel();pendingRelease=null;}prepared=false;sessionId=java.util.UUID.randomUUID().toString();java.util.List<Worker> previous=new java.util.ArrayList<>(workers.values());workers.clear();for(Worker worker:previous){if(worker.remote!=null)try{worker.remote.send(android.os.Message.obtain(null,9));}catch(RemoteException ignored){}if(worker.bound)try{unbindService(worker.connection);}catch(IllegalArgumentException ignored){}}}
-    private void finish(String state,String text){if(!active)return;boolean nextCapture=handsfreeTurn&&prewarming&&state.equals("complete");String failedStage=stage;active=false;turn++;stopMic();releaseStage();if(!state.equals("complete"))clearWorkers();main.removeCallbacks(clock);
+    private void finish(String state,String text){if(!active)return;boolean nextCapture=handsfreeTurn&&prewarming&&state.equals("complete");String failedStage=stage;active=false;HandsFreeController.turnRunning(false);turn++;stopMic();releaseStage();if(!state.equals("complete"))clearWorkers();main.removeCallbacks(clock);
         try{event(new JSONObject().put("type","end").put("state",state).put("stage",failedStage).put("elapsed_ms",SystemClock.elapsedRealtime()-turnStart).put("message",text));}catch(Exception e){text+="\nלא ניתן לשמור יומן: "+e.getMessage();}
         if(!state.equals("complete")){TextView card=failedStage.equals("capture")||failedStage.equals("asr")?asr:failedStage.equals("llm")?llm:tts;card.setText(label(failedStage)+" · "+text);card.setTextColor(VoiceScreen.ERROR);}
         asrProgress.setVisibility(android.view.View.GONE);llmProgress.setVisibility(android.view.View.GONE);ttsProgress.setVisibility(android.view.View.GONE);
@@ -275,12 +366,14 @@ public final class VoiceActivity extends Activity {
     }
     private void controls(boolean idle){notificationAccess.setEnabled(idle);notificationCheck.setEnabled(idle);zipformer.setEnabled(idle&&!locked());beam2.setEnabled(idle&&!locked()&&!zipformer.isChecked());talk.setEnabled(idle);warm.setEnabled(idle);setup.setEnabled(idle);archive.setEnabled(idle);export.setEnabled(idle&&journal!=null&&journal.isFile());stop.setEnabled(!idle);screen.session(prepared,active,recording,prewarming,stage);
         boolean deviceLocked=locked();
+        screen.headsetMode.setEnabled(idle&&!deviceLocked&&!HandsFreeController.enabled()&&!handsfreeTurn);
+        screen.personalCommands.setEnabled(idle&&!deviceLocked&&!serviceProbeRunning);
         screen.feedbackPreview.setEnabled(idle&&!deviceLocked&&!serviceProbeRunning);
         screen.handsfreeStatus.setText(HandsFreeController.status(this)+(deviceLocked?"\nהמכשיר נעול · תוכן אישי מחייב פתיחה":""));
         screen.assistantButton.setVisibility(HandsFreeController.selected(this)?android.view.View.GONE:android.view.View.VISIBLE);
         screen.assistantButton.setEnabled(idle&&!deviceLocked);
-        screen.handsfreeButton.setText(HandsFreeController.enabled()?"הפסקת האזנה":"הפעלת האזנה מקומית");
-        screen.handsfreeButton.setEnabled(idle&&(HandsFreeController.enabled()||(!deviceLocked&&HandsFreeController.selected(this))));
+        screen.handsfreeButton.setText(HandsFreeController.persistent(this)?"עצירת האזנה קבועה":"הפעלת האזנה קבועה");
+        screen.handsfreeButton.setEnabled(idle&&(HandsFreeController.persistent(this)||HandsFreeController.enabled()||(!deviceLocked&&HandsFreeController.selected(this))));
         screen.wakeExport.setEnabled(idle&&!deviceLocked&&new File(getFilesDir(),"handsfree-status.jsonl").isFile());
         screen.serviceProbe.setText(serviceProbeRunning?"ביטול בדיקת רציפות":"בדיקת רציפות הרקע · ללא הקלטה");
         screen.serviceProbe.setEnabled(!deviceLocked&&(serviceProbeRunning||(idle&&!HandsFreeController.enabled()&&(Build.VERSION.SDK_INT<33||checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED))));
@@ -296,7 +389,7 @@ public final class VoiceActivity extends Activity {
         File source=request==76?new File(getFilesDir(),"handsfree-status.jsonl"):journal;if(source==null)return;
         try(InputStream input=new FileInputStream(source);OutputStream output=getContentResolver().openOutputStream(data.getData())){if(output==null)throw new IOException("יעד אינו זמין");input.transferTo(output);status.setText(request==76?"אבחון ההאזנה יוצא ללא אודיו או תמלילים":"יומן השיחה יוצא. הוא כולל תמליל ותשובה אישיים.");}catch(Exception e){status.setText("הייצוא נכשל: "+e.getMessage());}}
     @Override public void onTrimMemory(int level){super.onTrimMemory(level);if(level>=TRIM_MEMORY_RUNNING_LOW){if(active)finish("error","לחץ זיכרון במכשיר — המנועים שוחררו");else{main.removeCallbacks(idleRelease);clearWorkers();controls(true);status.setText("המנועים שוחררו בגלל לחץ זיכרון. הכן אותם שוב כדי להמשיך.");}}}
-    @Override protected void onResume(){super.onResume();foreground=true;if(locked()){transcript.setText("");answer.setText("");}controls(!active);if(armOnResume){armOnResume=false;prepareStandby();}if(autoCapture&&!active){autoCapture=false;readyCapture();}notificationAccess.setText(WhatsAppNotificationListener.hasAccess(this)?"גישה להתראות מאושרת — שינוי הרשאה":"אישור גישה להתראות WhatsApp");}
-    @Override protected void onDestroy(){dismissFeedbackPreview();if(handsfreeTurn||armingStandby||active){handsfreeTurn=false;armingStandby=false;if(active)finish("cancelled","מסך השיחה נסגר; הפנייה נשמרה והופסקה");HandsFreeController.stop(this,"מסך השיחה נסגר · ההאזנה הופסקה");MosaicSessionService.close();}feedback.cancel();unregisterReceiver(handsfreeChanged);super.onDestroy();}
-    @Override protected void onPause(){foreground=false;dismissFeedbackPreview();if(serviceProbeRunning)finishServiceProbe(false);if(handsfreeTurn&&TurnForegroundService.expected()){main.removeCallbacks(idleRelease);super.onPause();return;}feedback.cancel();if(active)finish("cancelled","השיחה נעצרה במעבר לרקע; הנתונים שכבר נשמרו נשארו במכשיר");if(handsfreeTurn){handsfreeTurn=false;autoCapture=false;MosaicSessionService.close();HandsFreeController.stop(this,"השיחה הופרעה · יש להפעיל האזנה שוב");setShowWhenLocked(false);setTurnScreenOn(false);}if(toolTurn){answer.setText("");response="";}main.removeCallbacks(idleRelease);clearWorkers();super.onPause();}
+    @Override protected void onResume(){super.onResume();foreground=true;if(locked()){transcript.setText("");answer.setText("");}controls(!active);if(armOnResume){armOnResume=false;prepareStandby();}else if(!active&&!handsfreeTurn&&!armingStandby)HandsFreeController.restore(this);scheduleAutoCapture();notificationAccess.setText(WhatsAppNotificationListener.hasAccess(this)?"גישה להתראות מאושרת — שינוי הרשאה":"אישור גישה להתראות WhatsApp");}
+    @Override protected void onDestroy(){autoStart.cancel();HandsFreeController.stopHeadsetTurn=null;dismissFeedbackPreview();if(handsfreeTurn||armingStandby||active){handsfreeTurn=false;armingStandby=false;if(active)finish("cancelled","מסך השיחה נסגר; הפנייה נשמרה והופסקה");HandsFreeController.interrupted(this,"מסך השיחה נסגר · מנסה לחדש האזנה קבועה");MosaicSessionService.close();}feedback.cancel();unregisterReceiver(handsfreeChanged);super.onDestroy();}
+    @Override protected void onPause(){foreground=false;if(toolTurn)answer.setText("");dismissFeedbackPreview();if(serviceProbeRunning)finishServiceProbe(false);if(handsfreeTurn&&TurnForegroundService.expected()){main.removeCallbacks(idleRelease);super.onPause();return;}feedback.cancel();if(active)finish("cancelled","השיחה נעצרה במעבר לרקע; הנתונים שכבר נשמרו נשארו במכשיר");if(handsfreeTurn){handsfreeTurn=false;autoCapture=false;MosaicSessionService.close();HandsFreeController.interrupted(this,"השיחה הופרעה · מנסה לחדש האזנה קבועה");setShowWhenLocked(false);setTurnScreenOn(false);}if(toolTurn){answer.setText("");response="";}main.removeCallbacks(idleRelease);clearWorkers();super.onPause();}
 }

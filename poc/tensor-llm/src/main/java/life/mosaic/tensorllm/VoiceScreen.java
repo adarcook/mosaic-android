@@ -23,8 +23,8 @@ final class VoiceScreen {
     private final Activity activity;
     final TextView asr, llm, tts, transcript, answer, status;
     final Button talk, stop, setup, export, archive, warm, notificationAccess, notificationCheck;
-    final CheckBox beam2, zipformer;
-    final Button handsfreeButton, assistantButton, wakeExport, serviceProbe, feedbackPreview;
+    final CheckBox beam2, zipformer, headsetMode;
+    final Button handsfreeButton, assistantButton, wakeExport, serviceProbe, feedbackPreview, personalCommands;
     final TextView handsfreeStatus;
     final ProgressBar asrProgress, llmProgress, ttsProgress;
     private final TextView heroTitle, heroDetail, stateBadge, elapsed, permission, trace;
@@ -119,7 +119,7 @@ final class VoiceScreen {
         handsfree.addView(text("מוזאיק, בלי לגעת", 20, INK));
         handsfreeStatus = content(handsfree, "האזנה כבויה");
         assistantButton = button("בחירת מוזאיק כעוזר", false);
-        handsfreeButton = button("הפעלת האזנה מקומית", false);
+        handsfreeButton = button("הפעלת האזנה קבועה", false);
         addButton(handsfree, assistantButton);
         addButton(handsfree, handsfreeButton);
         feedbackPreview = button("איך מוזאיק נשמע?", false);
@@ -142,6 +142,9 @@ final class VoiceScreen {
         tools.addView(permission);
         notificationAccess = button("ניהול גישה להתראות", false);
         addButton(tools, notificationAccess);
+        personalCommands = button("המילון האישי", false);
+        addButton(tools, personalCommands);
+        tools.addView(text("מוזאיק בוחר כלי לפי הבקשה. ביטויים אישיים עוזרים לו להבין למה התכוונת.", 12, MUTED));
 
         heading(home, "השיחה שלך", "התמלול והתשובה מופיעים כאן במהלך הפנייה");
         LinearLayout userMessage = panel(home);
@@ -190,6 +193,8 @@ final class VoiceScreen {
         addButton(settings, warm);
         addButton(settings, setup);
         addButton(settings, archive);
+        headsetMode = checkbox("האזנה דרך האוזניות · ללא מעבר למיקרופון הטלפון");
+        settings.addView(headsetMode);
         zipformer = checkbox("ניסוי: תמלול עברי עם Zipformer");
         beam2 = checkbox("ניסוי: Beam 2 ב־Whisper (ברירת מחדל: 5)");
         settings.addView(zipformer);
