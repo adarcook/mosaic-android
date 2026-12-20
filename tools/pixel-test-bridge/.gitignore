@@ -1,0 +1,8 @@
+config.json
+state.json
+*.log
+__pycache__/
+.venv/
+*.apk
+*.idsig
+*.zip
