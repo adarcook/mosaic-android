@@ -1431,3 +1431,8 @@ Code38 diagnostic trace isolated a listener-observed truncation to after correct
 ### ASR-47 follow-up — same-waveform isolation, 2026-12-24
 
 Code39 synthetic generated-output WAV reproduced the final-word cut in the second chunk, even when the exact file was independently played from Windows. ASR and full LLM/TTS text/IPA were intact; generated frame counts equaled Pixel playback head. Existing BlueVoice code trims 3072 samples (69.66ms at 44.1kHz) from both edges; the cropped second chunk ends with measurable active audio. Code40 retains the final vocoder frame while preserving all other inference, normalization and playback behavior. This tests a specific hypothesis; do not claim audible recovery until owner confirms the same fixture. [Acceptance record](personal-offline-voice.md). No private audio or transcript committed; no ASR change.
+
+
+### ASR-47 follow-up — reject untrimmed vocoder output, 2026-12-24
+
+Code40 listener reported incorrect arithmetic and terminal noise; diagnostic ASR was correct and Gemma text itself contained the incorrect answer. Same second chunk increased by 3072 samples as intended, but its terminal peak dominated normalization (speech prefix correlation 1.0, approximately 0.139 amplitude relative to code39). Exact generated WAV comparison removing the noisy portion eliminated the noise, yet owner confirmed last-word truncation persisted. Reject code40. Code41 restores prior edge trimming and allocates one latent frame per removed edge before inference; no ASR, model/prompt or playback changes. Candidate/test pending. See [acceptance record](personal-offline-voice.md).
