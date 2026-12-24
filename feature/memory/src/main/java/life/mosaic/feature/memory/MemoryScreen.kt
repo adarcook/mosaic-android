@@ -56,6 +56,16 @@ internal fun MemoryScreen(activity: MemoryVoiceActivity) {
                     style = MaterialTheme.typography.headlineSmall)
             }
             item {
+                Button(onClick = activity::startConversation, enabled = !activity.busy, modifier = Modifier.fillMaxWidth()) {
+                    Text("שיחה קולית · ללא שמירה")
+                }
+                if (activity.diagnosticsAvailable) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Switch(activity.diagnosticsEnabled, activity::setDiagnostics, enabled = !activity.busy)
+                        Text("לוגים מלאים לבדיקה בלבד (ללא מידע אישי)")
+                    }
+                    if (activity.diagnosticsEnabled) Text("התמלול, התשובה והקול שנוצר נשמרים זמנית במכשיר. לא מוקלט שמע מהמיקרופון לקובץ. השתמש רק בשאלות בדיקה.", style = MaterialTheme.typography.bodySmall)
+                }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Switch(activity.temporaryMode, { activity.temporaryMode = it }, enabled = !activity.busy)
                     Text(if (activity.temporaryMode) "תמלול זמני · עד 15 דקות"
@@ -83,7 +93,7 @@ internal fun MemoryScreen(activity: MemoryVoiceActivity) {
             if (activity.transcript.isNotEmpty()) item {
                 Text("תמלול", style = MaterialTheme.typography.titleMedium)
                 Text(activity.transcript)
-                TextButton(onClick = activity::useAsQuery, enabled = !activity.busy) {
+                if (!activity.isConversation) TextButton(onClick = activity::useAsQuery, enabled = !activity.busy) {
                     Text("שליפה והקראה")
                 }
                 if (activity.canStore) {

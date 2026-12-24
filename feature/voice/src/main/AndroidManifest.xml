@@ -1,6 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
         <activity android:name="life.mosaic.tensorllm.TtsSetupActivity" android:exported="false" />
+        <uses-native-library android:name="libedgetpu_litert.so" android:required="false" />
+        <service android:name="life.mosaic.tensorllm.GemmaService" android:exported="false" android:process=":llm" />
         <service android:name="life.mosaic.tensorllm.TtsService" android:exported="false" android:process=":tts" />
     </application>
 </manifest>

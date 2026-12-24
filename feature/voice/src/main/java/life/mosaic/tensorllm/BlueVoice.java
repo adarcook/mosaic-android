@@ -44,16 +44,32 @@ final class BlueVoice implements AutoCloseable {
         }finally{for(OnnxTensor t:tensors.values())t.close();}
     }
     void resetNoise(){random.setSeed(123);}
+
+    // The vocoder emits an edge artifact at both boundaries. Allocate one
+    // extra latent frame per edge so trimming them does not consume the
+    // duration predicted for the spoken phrase.
+    static int synthesisFrames(float seconds,int rate,int frame){
+        return ((int)(seconds*rate)+frame-1)/frame+2;
+    }
+
+    static float[] trimVocoderEdges(float[] audio,int frame){
+        return audio.length>frame*2?Arrays.copyOfRange(audio,frame,audio.length-frame):audio;
+    }
     float[] synthesize(String text)throws Exception {
         return synthesize(text, phase -> {});
     }
     float[] synthesize(String text,java.util.function.Consumer<String> progress)throws Exception {
+        return synthesize(text, progress, ipa -> {});
+    }
+    float[] synthesize(String text,java.util.function.Consumer<String> progress,
+                       java.util.function.Consumer<String> phonemes)throws Exception {
         progress.accept("הכנת הגייה — RenikudPlus על CPU");
         long start=System.nanoTime();
         String ipa=java.text.Normalizer.normalize(frontend.phonemize(text),java.text.Normalizer.Form.NFKD).replaceAll("\\s+"," ").trim();
         lastG2pMs=(System.nanoTime()-start)/1000000;long acousticStart=System.nanoTime();
         progress.accept("יצירת קול — BlueTTS על CPU");
         if(!ipa.matches(".*[.!?;:,]$"))ipa+=".";
+        phonemes.accept(ipa);
         int[] points=ipa.codePoints().toArray();if(points.length<1||points.length>500)throw new IOException("Invalid phoneme length");
         long[] ids=new long[points.length];for(int i=0;i<ids.length;i++){
             String ch=new String(Character.toChars(points[i]));
@@ -66,7 +82,7 @@ final class BlueVoice implements AutoCloseable {
         float seconds=run(duration,Map.of("style_dp",dp,"text_mask",mask),ids).values[0];
         if(!Float.isFinite(seconds)||seconds<=0||seconds>25)throw new IOException("BlueTTS chunk duration out of bounds");
         Tensor embedded=run(encoder,Map.of("style_ttl",ttl,"text_mask",mask),ids);
-        int time=((int)(seconds*rate)+frame-1)/frame;if(time<1||time>1200)throw new IOException("Latent size out of bounds");
+        int time=synthesisFrames(seconds,rate,frame);if(time<1||time>1200)throw new IOException("Latent size out of bounds");
         float[] noise=new float[channels*factor*time];for(int i=0;i<noise.length;i++)noise[i]=(float)random.nextGaussian();
         float[] lm=new float[time];Arrays.fill(lm,1);Tensor latentMask=new Tensor(lm,1,1,time);
         Tensor x=new Tensor(noise,1,channels*factor,time);float cfg=(float)fixture.getDouble("cfg");
@@ -83,7 +99,7 @@ final class BlueVoice implements AutoCloseable {
             float[] z=new float[x.values.length];for(int c=0;c<channels;c++)for(int t=0;t<time;t++)for(int f=0;f<factor;f++){int cf=c*factor+f;z[c*time*factor+t*factor+f]=x.values[cf*time+t]/scale*std[cf]+mean[cf];}x=new Tensor(z,1,channels,time*factor);
         }
         float[] audio=run(vocoder,Map.of("latent",x),null).values;
-        int trim=audio.length>frame*2?frame:0;audio=Arrays.copyOfRange(audio,trim,audio.length-trim);
+        audio=trimVocoderEdges(audio,frame);
         float peak=0;for(float v:audio){if(!Float.isFinite(v))throw new IOException("Non-finite synthesized audio");peak=Math.max(peak,Math.abs(v));}
         if(audio.length==0)throw new IOException("Empty synthesized audio");if(peak>.95f)for(int i=0;i<audio.length;i++)audio[i]*=.95f/peak;
         lastAcousticMs=(System.nanoTime()-acousticStart)/1000000;return audio;

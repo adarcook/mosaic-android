@@ -13,17 +13,16 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.Message
 import android.os.Messenger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.UUID
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 class MemoryVoice(private val context: Context) {
     @Volatile private var finishRecording = false
@@ -61,19 +60,34 @@ class MemoryVoice(private val context: Context) {
         }
     }
 
-    suspend fun transcribe(pcm: ByteArray, phase: (Bundle) -> Unit): Bundle {
+    suspend fun transcribe(pcm: ByteArray, diagnostics: Boolean = false, phase: (Bundle) -> Unit): Bundle {
         val output = call(ComponentName("life.mosaic.zipformergate",
             "life.mosaic.zipformergate.ZipformerVoiceService"), 40_000,
-            Bundle().apply { putByteArray("pcm16", pcm) }, phase)
+            Bundle().apply { putByteArray("pcm16", pcm); putBoolean("voice_diagnostics", diagnostics) }, phase)
         check(output.getString("asr_engine") == "zipformer")
         return output
     }
 
-    suspend fun speak(text: String, phase: (Bundle) -> Unit): Bundle {
+    suspend fun respond(text: String, diagnostics: Boolean = false, phase: (Bundle) -> Unit): Bundle {
+        require(text.any { it.isLetterOrDigit() })
+        val output = call(ComponentName(context.packageName, "life.mosaic.tensorllm.GemmaService"),
+            240_000, Bundle().apply {
+                putString("text", text)
+                putBoolean("local_voice", true)
+                putBoolean("voice_diagnostics", diagnostics)
+                putString("foreground_session", UUID.randomUUID().toString())
+            }, phase)
+        check(output.getString("backend") == "NPU")
+        check(!output.getString("answer").isNullOrBlank())
+        return output
+    }
+
+    suspend fun speak(text: String, diagnostics: Boolean = false, phase: (Bundle) -> Unit): Bundle {
         val output = call(ComponentName(context.packageName, "life.mosaic.tensorllm.TtsService"),
             120_000, Bundle().apply {
                 putString("answer", text)
                 putBoolean("local_memory", true)
+                putBoolean("voice_diagnostics", diagnostics)
                 putString("foreground_session", UUID.randomUUID().toString())
             }, phase)
         check(output.getDouble("audio_seconds") > 0 &&
@@ -81,59 +95,81 @@ class MemoryVoice(private val context: Context) {
         return output
     }
 
+    // Observe worker death before loading the next worker. Unbind alone is
+    // asynchronous, and cancellation must also terminate native inference.
     private suspend fun call(
         component: ComponentName,
         timeout: Long,
         request: Bundle,
         phase: (Bundle) -> Unit,
-    ): Bundle = withTimeout(timeout) {
-        suspendCancellableCoroutine { continuation ->
-            val main = Handler(Looper.getMainLooper())
-            lateinit var connection: ServiceConnection
-            var bound = false
-            fun unbind() {
-                if (!bound) return
-                bound = false
-                context.unbindService(connection)
-            }
-            fun finish(data: Bundle? = null) {
-                if (!continuation.isActive) return
-                unbind()
-                if (data != null) continuation.resume(data)
-                else continuation.resumeWithException(IOException("Local voice worker unavailable"))
-            }
-            val reply = Messenger(Handler(Looper.getMainLooper()) { message ->
-                if (continuation.isActive) {
-                    when (message.what) {
-                        2 -> phase(message.data)
-                        4 -> finish(message.data)
-                        5 -> finish()
-                    }
+    ): Bundle = withContext(Dispatchers.Main) {
+        val result = CompletableDeferred<Bundle>()
+        val released = CompletableDeferred<Unit>()
+        var binder: IBinder? = null
+        var bound = false
+        val death = IBinder.DeathRecipient {
+            released.complete(Unit)
+            result.completeExceptionally(IOException("Local voice worker exited"))
+        }
+        val reply = Messenger(Handler(Looper.getMainLooper()) { message ->
+            if (!result.isCompleted) when (message.what) {
+                2 -> try { phase(message.data) } catch (error: Exception) {
+                    result.completeExceptionally(error)
                 }
-                true
-            })
-            connection = object : ServiceConnection {
-                override fun onServiceConnected(name: ComponentName, binder: IBinder) {
-                    if (!continuation.isActive) return
-                    try {
-                        Messenger(binder).send(Message.obtain(null, 1).apply {
-                            replyTo = reply
-                            data = request
-                        })
-                    } catch (_: android.os.RemoteException) {
-                        finish()
+                4, 5 -> {
+                    if (request.getBoolean("voice_diagnostics")) {
+                        val details = Bundle(message.data).apply {
+                            putString("ipc_event", if (message.what == 4) "result" else "error")
+                        }
+                        try { phase(details) } catch (error: Exception) {
+                            result.completeExceptionally(error)
+                        }
                     }
+                    if (message.what == 4) result.complete(message.data)
+                    else result.completeExceptionally(IOException("Local voice worker failed"))
                 }
-                override fun onServiceDisconnected(name: ComponentName) = finish()
-                override fun onBindingDied(name: ComponentName) = finish()
-                override fun onNullBinding(name: ComponentName) = finish()
             }
-            continuation.invokeOnCancellation { main.post { unbind() } }
-            try {
-                bound = context.bindService(Intent().setComponent(component), connection, Context.BIND_AUTO_CREATE)
-                if (!bound) finish()
-            } catch (_: SecurityException) {
-                finish()
+            true
+        })
+        val connection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName, remote: IBinder) {
+                binder = remote
+                try {
+                    remote.linkToDeath(death, 0)
+                    Messenger(remote).send(Message.obtain(null, 1).apply {
+                        replyTo = reply
+                        data = request
+                    })
+                } catch (_: android.os.RemoteException) {
+                    result.completeExceptionally(IOException("Local voice worker unavailable"))
+                    if (!remote.isBinderAlive) released.complete(Unit)
+                }
+            }
+            override fun onServiceDisconnected(name: ComponentName) {
+                result.completeExceptionally(IOException("Local voice worker disconnected"))
+            }
+            override fun onBindingDied(name: ComponentName) = onServiceDisconnected(name)
+            override fun onNullBinding(name: ComponentName) = onServiceDisconnected(name)
+        }
+        try {
+            bound = context.bindService(Intent().setComponent(component), connection, Context.BIND_AUTO_CREATE)
+            check(bound) { "Local voice worker unavailable" }
+            withTimeout(timeout) { result.await() }
+        } finally {
+            withContext(NonCancellable) {
+                val remote = binder
+                try {
+                    if (remote != null && remote.isBinderAlive) {
+                        runCatching { Messenger(remote).send(Message.obtain(null, 9)) }
+                    }
+                    if (bound) context.unbindService(connection)
+                    if (remote != null) {
+                        if (!remote.isBinderAlive) released.complete(Unit)
+                        withTimeout(8_000) { released.await() }
+                    }
+                } finally {
+                    if (remote != null) runCatching { remote.unlinkToDeath(death, 0) }
+                }
             }
         }
     }

@@ -9,6 +9,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import life.mosaic.core.database.memory.MemoryJournal
 import life.mosaic.feature.memory.MemoryVoice
+import life.mosaic.feature.memory.VoiceDiagnostics
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -68,6 +69,89 @@ class MemoryAcceptance : Instrumentation() {
                         check(journal.discard(memory.transcriptId))
                         check(journal.discard(previous.transcriptId))
                     }
+                    "voice_components" -> {
+                        // Synthetic input is a component/integration probe only.
+                        // Real microphone and listener acceptance remain manual.
+                        val before = File(targetContext.filesDir, "llm-sessions").list()?.toSet().orEmpty()
+                        val transcriptsBefore = journal.transcripts().size
+                        check(runCatching { voice.respond("") {} }.exceptionOrNull() is IllegalArgumentException)
+                        repeat(2) { turn ->
+                            val timings = Bundle()
+                            val request = transcribe(voice, "מה הצבע של השמיים ביום בהיר?", "שמיים", timings)
+                            val response = measured(timings, "gemma_ms") { voice.respond(request) {} }
+                            check(response.getString("backend") == "NPU")
+                            check(response.getString("answer").orEmpty().isNotBlank())
+                            copyMetrics(timings, "gemma", response, "verify_ms", "load_ms", "generate_ms")
+                            val speech = measured(timings, "tts_ms") { voice.speak(response.getString("answer").orEmpty()) {} }
+                            copyMetrics(timings, "tts", speech, "verify_ms", "load_ms", "synthesis_ms", "playback_ms",
+                                "playback_head_frames")
+                            for (key in timings.keySet()) report.putLong("turn_${turn + 1}_$key", timings.getLong(key))
+                        }
+                        check(File(targetContext.filesDir, "llm-sessions").list()?.toSet().orEmpty() == before)
+                        check(journal.transcripts().size == transcriptsBefore)
+                    }
+                    "voice_diagnostics" -> {
+                        val diagnostics = VoiceDiagnostics(targetContext)
+                        val file = File(targetContext.cacheDir, "voice-diagnostics.jsonl")
+                        val wave = File(targetContext.cacheDir, "voice-diagnostic-generated.wav")
+                        check(!diagnostics.enabled)
+                        val previous = if (file.exists()) file.readText() else null
+                        val previousWave = if (wave.exists()) wave.readBytes() else null
+                        diagnostics.begin()
+                        diagnostics.event("disabled", "fixture")
+                        check((if (file.exists()) file.readText() else null) == previous)
+                        check(if (previousWave == null) !wave.exists() else wave.readBytes().contentEquals(previousWave))
+                        diagnostics.enable(true)
+                        try {
+                            diagnostics.begin()
+                            diagnostics.event("capture", "fixture", Bundle().apply {
+                                putByteArray("pcm16", byteArrayOf(1, 2, 3))
+                            })
+                            val request = transcribe(voice, "מה הצבע של השמיים ביום בהיר", "שמיים", report, true) {
+                                diagnostics.event("asr", it.getString("ipc_event", "phase"), it)
+                            }
+                            val reply = voice.respond(request, true) {
+                                diagnostics.event("gemma", it.getString("ipc_event", "phase"), it)
+                            }
+                            voice.speak(reply.getString("answer").orEmpty(), true) {
+                                diagnostics.event("tts", it.getString("ipc_event", "phase"), it)
+                            }
+                            diagnostics.event("turn", "complete")
+                            diagnostics.finish()
+                            val entries = file.readLines().map { org.json.JSONObject(it) }
+                            check(entries.map { it.getString("turn_id") }.distinct().size == 1)
+                            val fields = entries.map { it.getJSONObject("details") }
+                            check(fields.none { it.has("pcm16") })
+                            check(fields.any { it.optString("transcript") == request })
+                            check(fields.any { it.optString("prompt") == request && it.has("system_prompt") })
+                            check(fields.any { it.optString("answer") == reply.getString("answer") })
+                            check(fields.any { it.optString("normalized_text").isNotBlank() })
+                            check(fields.any { it.optString("chunk_text").isNotBlank() })
+                            check(fields.any { it.optString("phonemes").isNotBlank() })
+                            check(fields.any { it.optLong("playback_head_frames") > 0 })
+                            val exported = fields.filter { it.has("wav_frames") }
+                            check(exported.isNotEmpty())
+                            var frames = 0
+                            for (chunk in exported) {
+                                check(chunk.getInt("wav_start_frame") == frames)
+                                frames += chunk.getInt("wav_frames")
+                            }
+                            val header = ByteBuffer.wrap(wave.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
+                            check(header.getInt(24) == exported.first().getInt("sample_rate"))
+                            check(header.getInt(40) == frames * 2 && wave.length() == 44L + frames * 2)
+                            report.putInt("generated_wave_frames", frames)
+                            val lines = entries.size
+                            diagnostics.begin()
+                            check(!wave.exists())
+                            diagnostics.event("turn", "second_fixture")
+                            diagnostics.finish()
+                            check(file.readLines().size > lines)
+                            report.putInt("diagnostic_events", lines)
+                        } finally {
+                            diagnostics.enable(false)
+                            check(!file.exists() && !wave.exists())
+                        }
+                    }
                     "gate" -> {
                         val token = "ניסיון מועמד ${SystemClock.elapsedRealtime()}"
                         val source = archive(journal, token, report)
@@ -81,7 +165,7 @@ class MemoryAcceptance : Instrumentation() {
                         check(journal.discard(temporary))
                         check(journal.transcripts().none { it.id == temporary })
                     }
-                    else -> error("Expected store, update, retrieve or gate")
+                    else -> error("Expected store, update, retrieve, gate, voice_components or voice_diagnostics")
                 }
             }
             report.putString("result", "pass")
@@ -94,7 +178,8 @@ class MemoryAcceptance : Instrumentation() {
         }
     }
 
-    private suspend fun transcribe(voice: MemoryVoice, text: String, expected: String, report: Bundle): String {
+    private suspend fun transcribe(voice: MemoryVoice, text: String, expected: String, report: Bundle,
+                                   diagnostics: Boolean = false, phase: (Bundle) -> Unit = {}): String {
         val pcm = measured(report, "fixture_render_ms") {
             val model = BlueVoice(File(targetContext.getExternalFilesDir(null), "blue-voice"))
             try {
@@ -115,7 +200,7 @@ class MemoryAcceptance : Instrumentation() {
             }
         }
         val result = try {
-            measured(report, "asr_ms") { withContext(Dispatchers.Main) { voice.transcribe(pcm) {} } }
+            measured(report, "asr_ms") { withContext(Dispatchers.Main) { voice.transcribe(pcm, diagnostics, phase) } }
         } finally {
             pcm.fill(0)
         }

@@ -1412,3 +1412,27 @@ repeatability, interruption privacy and reboot gates remain open.
 ראש ההשמעה התקדם ב־110,592 מסגרות. ללא מדידת מיקרופון, דירוג בהירות
 אנושי או השוואת ביצועים מבוקרת. לא נמדדו פרופיל חום, WER או טעינת מודלים
 חלופיים. המדידות ומזהה ה־APK נמצאים ב[רשומת P0](personal-memory-p0.md).
+
+## ASR-47 / M-VOICE-01 — integrated manual offline voice, 2026-12-24
+
+Source baseline c0b5ebc8c232353e6f83d96fc74aa37deeaa28a7, installed Personal 0.31/code36 APK SHA-256 48a3f49d5d68a86280eebc7432aca2c64a9c6b64941683ec69c37e1fb961c5b8, Zipformer 0.10.1/code12. Source gap: Personal's microphone/Zipformer route led to lexical memory retrieval, not Gemma. Candidate shares the pinned Gemma worker with the standalone host, adds a memory-free manual conversation and sequential worker death gate. No ASR model, threshold, CPU backend, PCM window or decoding changes. See [proposal and acceptance record](personal-offline-voice.md). Windows connection lost during work; candidate tests, exact APK identity, install, actual microphone, timings and listener acceptance pending. No physical result or ASR quality claim.
+
+
+### ASR-47 follow-up - 2026-12-24
+
+Exact-head code37 CI and signed update passed; three physical foreground turns completed all stages in one host process. Owner reported clear speech but inaccurate arithmetic response; no per-stage content existed to attribute the error, and offline mode was not established. The next candidate adds only an opt-in, debug-only app-private test trace (transcript, actual prompt/answer, normalized/chunk/phoneme text and phase metrics). No raw audio, no ASR model/decoder/window changes, no new memory behavior, and no private trace committed. Exact CI and device test pending. See [acceptance record](personal-offline-voice.md).
+
+
+### ASR-47 follow-up — audible reply truncation, 2026-12-24
+
+Code38 diagnostic trace isolated a listener-observed truncation to after correct ASR and complete Gemma output. Both TTS chunks report playback head equal to written/generated frames (64512 and 49152 at 44.1kHz), although the owner heard the second sentence cut mid-sentence. This is not acoustic completion evidence. The owner approved bounded app-private generated-test WAV capture only, never raw microphone audio, to compare synthesized content with what was heard. Code39 candidate introduces that diagnostic export and no recognition/model/playback changes; exact-head CI, device reproduction and acoustic isolation remain pending. See [acceptance record](personal-offline-voice.md).
+
+
+### ASR-47 follow-up — same-waveform isolation, 2026-12-24
+
+Code39 synthetic generated-output WAV reproduced the final-word cut in the second chunk, even when the exact file was independently played from Windows. ASR and full LLM/TTS text/IPA were intact; generated frame counts equaled Pixel playback head. Existing BlueVoice code trims 3072 samples (69.66ms at 44.1kHz) from both edges; the cropped second chunk ends with measurable active audio. Code40 retains the final vocoder frame while preserving all other inference, normalization and playback behavior. This tests a specific hypothesis; do not claim audible recovery until owner confirms the same fixture. [Acceptance record](personal-offline-voice.md). No private audio or transcript committed; no ASR change.
+
+
+### ASR-47 follow-up — reject untrimmed vocoder output, 2026-12-24
+
+Code40 listener reported incorrect arithmetic and terminal noise; diagnostic ASR was correct and Gemma text itself contained the incorrect answer. Same second chunk increased by 3072 samples as intended, but its terminal peak dominated normalization (speech prefix correlation 1.0, approximately 0.139 amplitude relative to code39). Exact generated WAV comparison removing the noisy portion eliminated the noise, yet owner confirmed last-word truncation persisted. Reject code40. Code41 restores prior edge trimming and allocates one latent frame per removed edge before inference; no ASR, model/prompt or playback changes. Candidate/test pending. See [acceptance record](personal-offline-voice.md).
