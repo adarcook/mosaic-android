@@ -34,3 +34,12 @@ dependencies {
     androidTestImplementation(project(":core:database"))
     androidTestImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
 }
+
+// Instrumentation only calls our Kotlin/Java APIs, not LiteRT-LM's Kotlin API.
+// Keep its compile classpath readable by Kotlin 2.1; the app's runtime still
+// resolves the stdlib required by the pinned LiteRT-LM dependency.
+configurations.configureEach {
+    if (name.endsWith("AndroidTestCompileClasspath")) {
+        resolutionStrategy.force("org.jetbrains.kotlin:kotlin-stdlib:2.1.0")
+    }
+}

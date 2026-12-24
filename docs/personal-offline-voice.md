@@ -19,3 +19,9 @@ Candidate Personal 0.32/code 37 adds one explicit **שיחה קולית · לל�
 ### First CI result
 
 Candidate `fa1191f27cd97b59914de512bd924b7be28ad78e`: Tensor gate 51550834618 and Zipformer gate 51550834622 passed. Android Build job 159322269875 failed at `:feature:voice:compileDebugJavaWithJavac`: LiteRT-LM 0.18.0 class-file major 65 (JDK 21) was read by JDK 17 (major 61). The integrated build job now uses JDK 21, matching the already-existing Tensor build requirement. Android target/source compatibility and runtime/model identities are unchanged. Exact corrected candidate CI and all physical gates remain pending.
+
+### Kotlin test compilation follow-up
+
+Commit `dcf5815efbfa8a4012b27e048b398bda764339ab` passed Tensor and Zipformer gates (51551415104, 51551415098). Android Build job 159324141962 failed at `:personal:compileDebugAndroidTestKotlin`: LiteRT-LM's transitive Kotlin stdlib 2.4.0 metadata exceeds the existing compiler's supported 2.1.0. Constrain only the instrumentation compile classpath to the project's 2.1.0 stdlib; do not change the application's runtime dependency, LiteRT-LM, production Kotlin compiler, or other modules. The corrected candidate still requires exact-head CI and device validation.
+
+The reconnected Pixel's pulled-back code36 APK SHA-256 matched the recorded baseline. Its signing certificate SHA-256 and the existing local development key certificate both match `ef154770847924693d77aaceda155a8ef66751f30d2219c72e967ea0a6a61e35`; update compatibility is established for that key, not yet for a candidate APK. No install or data change performed.
