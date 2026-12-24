@@ -7,6 +7,9 @@ import java.util.function.BooleanSupplier;
 
 /** Verified, bounded, atomic cache install. Never changes the shared source. */
 public final class ModelCopy {
+    public static String sha256(byte[] bytes) throws java.security.NoSuchAlgorithmException {
+        return hex(MessageDigest.getInstance("SHA-256").digest(bytes));
+    }
     private ModelCopy() { }
     public static String sha256(File file, BooleanSupplier cancelled) throws Exception {
         MessageDigest digest = MessageDigest.getInstance("SHA-256");

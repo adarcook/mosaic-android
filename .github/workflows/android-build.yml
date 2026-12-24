@@ -39,6 +39,9 @@ jobs:
       - name: Compile app
         run: ./gradlew :app:assembleDebug
 
+      - name: Build Personal Second Brain and its device acceptance runner
+        run: ./gradlew :personal:assembleDebug :personal:assembleDebugAndroidTest
+
       - name: Test STT model-pack upgrade
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
 

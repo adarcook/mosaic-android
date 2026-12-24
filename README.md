@@ -2,6 +2,9 @@
 
 The single Android application for the Mosaic personal system.
 
+The current Personal Second Brain P0 is built with `:personal:assembleDebug`.
+See the [Pixel setup and verification record](docs/personal-memory-p0.md).
+
 ## Voice interface development baseline
 
 On 2026-10-18 the user approved the current Voice 0.22 conversation interface as

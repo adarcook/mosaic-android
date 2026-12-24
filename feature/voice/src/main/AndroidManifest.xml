@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity android:name="life.mosaic.tensorllm.TtsSetupActivity" android:exported="false" />
+        <service android:name="life.mosaic.tensorllm.TtsService" android:exported="false" android:process=":tts" />
+    </application>
+</manifest>

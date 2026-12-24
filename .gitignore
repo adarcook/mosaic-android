@@ -4,6 +4,8 @@
 
 # Gradle
 .gradle/
+.gradle-codex-cache/
+.kotlin/
 build/
 **/build/
 

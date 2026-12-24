@@ -1394,3 +1394,21 @@ reported active. Weak cue remains an observed issue. All five exact-source CI
 gates for149447c passed. Private stage/timing receipts remain under ignored
 build/qa-headset. No merge or release completion; battery, false/missed wakes,
 repeatability, interruption privacy and reboot gates remain open.
+
+## ASR-46 — Personal Second Brain P0 on Pixel, 2026-12-24
+
+השער החדש מחבר הקלטה יזומה ותמלול עברי מקומי לשמירת מקור, תיקון ושליפה
+ב־Room ולהקראת BlueTTS. נקודת הבסיס והחזרה של קוד מנועי הקול היא
+`dc98fb997324b16b01a2f283b741ed8f0b281899`. אין שינוי במודל Zipformer,
+בחיפוש, בחלונות או ב־tail. התמלול וההקראה רצים ב־CPU בתהליכים נפרדים.
+נתיב הקלטה מפעיל את אותו שירות לאחר סיום המשפט.
+
+ב־Pixel 10 Pro, חבילת Personal 0.31/code 36 עברה שמירה, הפסקת תהליך,
+תיקון ממקור חדש, הפסקת תהליך שנייה ושליפה קולית של הגרסה המתוקנת במצב
+טיסה. תמלולי הבדיקה התקבלו מ־PCM סינתטי של BlueTTS, בקצב 16 kHz,
+והוזנו לפני שירות התמלול. זמן שירות התמלול בשלוש הפעלות קרות היה
+2,588 / 2,387 / 2,210 מ״ש, מתוכם חישוב 327 / 267 / 312 מ״ש. השליפה
+לקחה 26 מ״ש. ההקראה לקחה 8,341 מ״ש וכללה 2,693 מ״ש השמעה מדודה.
+ראש ההשמעה התקדם ב־110,592 מסגרות. ללא מדידת מיקרופון, דירוג בהירות
+אנושי או השוואת ביצועים מבוקרת. לא נמדדו פרופיל חום, WER או טעינת מודלים
+חלופיים. המדידות ומזהה ה־APK נמצאים ב[רשומת P0](personal-memory-p0.md).

@@ -2,6 +2,7 @@ plugins { id("com.android.application") version "8.7.3" }
 android {
     namespace = "life.mosaic.tensorllm"
     compileSdk = 35
+    sourceSets.getByName("main").java.srcDir("../../feature/voice/src/main/java")
     sourceSets.getByName("main").java.srcDir("../headset-audio/src/main/java")
     sourceSets.getByName("main").java.srcDir("../model-storage/src/main/java")
     sourceSets.getByName("main").assets.srcDir("../../scripts/voice_metadata")

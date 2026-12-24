@@ -8,6 +8,8 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.Update
+import androidx.room.Index
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
@@ -54,13 +56,14 @@ interface MealDao {
 }
 
 @Database(
-    entities = [MealEntity::class, PhotoEntity::class],
-    version = 3,
+    entities = [MealEntity::class, PhotoEntity::class, MemoryTranscriptEntity::class, MemoryEntity::class],
+    version = 4,
     exportSchema = false
 )
 abstract class MosaicDatabase : RoomDatabase() {
     abstract fun mealDao(): MealDao
     abstract fun photoDao(): PhotoDao
+    abstract fun memoryDao(): MemoryDao
 
     companion object {
         @Volatile private var instance: MosaicDatabase? = null
@@ -101,14 +104,81 @@ abstract class MosaicDatabase : RoomDatabase() {
             }
         }
 
+        private val migration3To4 = object : Migration(3, 4) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("CREATE TABLE IF NOT EXISTS memory_transcripts (id TEXT NOT NULL PRIMARY KEY, text TEXT NOT NULL, capturedAtEpochMillis INTEGER NOT NULL, source TEXT NOT NULL, processingStatus TEXT NOT NULL, processingError TEXT)")
+                database.execSQL("CREATE TABLE IF NOT EXISTS memories (id TEXT NOT NULL PRIMARY KEY, transcriptId TEXT NOT NULL, content TEXT NOT NULL, category TEXT NOT NULL, confidence REAL NOT NULL, status TEXT NOT NULL, createdAtEpochMillis INTEGER NOT NULL, updatedAtEpochMillis INTEGER NOT NULL, supersedesId TEXT)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS index_memories_transcriptId ON memories(transcriptId)")
+            }
+        }
+
         fun get(context: Context): MosaicDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext,
                 MosaicDatabase::class.java,
                 "mosaic-fit.db"
-            ).addMigrations(migration1To2, migration2To3).build().also { instance = it }
+            ).addMigrations(migration1To2, migration2To3, migration3To4).build().also { instance = it }
         }
     }
+}
+
+@Entity(tableName = "memory_transcripts")
+data class MemoryTranscriptEntity(
+    @PrimaryKey val id: String,
+    val text: String,
+    val capturedAtEpochMillis: Long,
+    val source: String,
+    val processingStatus: String,
+    val processingError: String?
+)
+
+@Entity(tableName = "memories", indices = [Index("transcriptId")])
+data class MemoryEntity(
+    @PrimaryKey val id: String,
+    val transcriptId: String,
+    val content: String,
+    val category: String,
+    val confidence: Double,
+    val status: String,
+    val createdAtEpochMillis: Long,
+    val updatedAtEpochMillis: Long,
+    val supersedesId: String?
+)
+
+@Dao
+interface MemoryDao {
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertTranscript(transcript: MemoryTranscriptEntity)
+
+    @Query("SELECT * FROM memory_transcripts WHERE id = :id")
+    suspend fun transcript(id: String): MemoryTranscriptEntity?
+
+    @Query("UPDATE memory_transcripts SET processingStatus = :decision WHERE id = :id AND processingStatus = 'archive'")
+    suspend fun decide(id: String, decision: String): Int
+
+    @Query("DELETE FROM memory_transcripts WHERE id = :id AND NOT EXISTS (SELECT 1 FROM memories WHERE transcriptId = :id)")
+    suspend fun deleteUnlinkedTranscript(id: String): Int
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertMemory(memory: MemoryEntity)
+
+    @Query("SELECT * FROM memories WHERE id = :id")
+    suspend fun memory(id: String): MemoryEntity?
+
+    @Query("UPDATE memories SET status = 'superseded', updatedAtEpochMillis = :at WHERE id = :id AND status IN ('active', 'candidate')")
+    suspend fun supersede(id: String, at: Long): Int
+
+    @Query("SELECT * FROM memories WHERE status = 'active' ORDER BY updatedAtEpochMillis DESC")
+    suspend fun confirmedMemories(): List<MemoryEntity>
+
+    @Query("DELETE FROM memories WHERE id = :id")
+    suspend fun deleteMemory(id: String)
+
+    @Query("SELECT * FROM memory_transcripts ORDER BY capturedAtEpochMillis DESC")
+    suspend fun transcripts(): List<MemoryTranscriptEntity>
+
+    @Query("SELECT * FROM memories ORDER BY updatedAtEpochMillis DESC")
+    suspend fun memories(): List<MemoryEntity>
 }
 
 class MealJournal(context: Context) {

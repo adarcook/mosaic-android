@@ -3,7 +3,6 @@ package life.mosaic.tensorllm;
 import java.io.*;
 import java.nio.*;
 import java.nio.file.*;
-import java.security.MessageDigest;
 import java.util.*;
 import org.json.*;
 
@@ -58,7 +57,7 @@ final class FeedbackClips {
         for(float sample:pcm)if(!Float.isFinite(sample)||Math.abs(sample)>1)throw new IOException("Invalid feedback PCM");
         return new Clip(rate,pcm);
     }
-    private static String hash(byte[] bytes)throws Exception {return TranscriptSource.hex(MessageDigest.getInstance("SHA-256").digest(bytes));}
+    private static String hash(byte[] bytes)throws Exception {return life.mosaic.models.ModelCopy.sha256(bytes);}
     private static void atomic(File target,byte[] bytes)throws Exception {
         File temporary=File.createTempFile("cue-",".tmp",target.getParentFile());
         try{try(FileOutputStream out=new FileOutputStream(temporary)){out.write(bytes);out.getFD().sync();}Files.move(temporary.toPath(),target.toPath(),StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);}

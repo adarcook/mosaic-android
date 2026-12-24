@@ -39,7 +39,7 @@ public final class TtsSetupActivity extends Activity {
             try(InputStream input=getContentResolver().openInputStream(require(sources,name))){if(input==null)throw new IOException("מקור אינו זמין");
                 if(valid)ModelCopy.verify(input,bytes,sha,()->cancelled);else{if(root.getUsableSpace()<bytes+67108864L)throw new IOException("אין מספיק מקום לעותק עבודה");ModelCopy.install(input,target,bytes,sha,()->cancelled);}}
         }
-        if(cancelled)throw new IOException("הייבוא בוטל");byte[] json=manifest.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);String sha=TranscriptSource.hex(java.security.MessageDigest.getInstance("SHA-256").digest(json));
+        if(cancelled)throw new IOException("הייבוא בוטל");byte[] json=manifest.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);String sha=ModelCopy.sha256(json);
         ModelCopy.install(new ByteArrayInputStream(json),new File(root,"manifest.json"),json.length,sha,()->cancelled);
         getSharedPreferences("tts-source",0).edit().putString("tree",tree.toString()).commit();show("הקול מוכן. חזור למסך השיחה.");
     }catch(Exception e){show("הייבוא לא הושלם: "+e.getMessage()+"\nהמקור העצמאי נשמר.");}finally{ACTIVE.set(false);runOnUiThread(()->{if(!isDestroyed()){choose.setEnabled(true);getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);}});}}
