@@ -44,6 +44,12 @@ final class BlueVoice implements AutoCloseable {
         }finally{for(OnnxTensor t:tensors.values())t.close();}
     }
     void resetNoise(){random.setSeed(123);}
+
+    // Keep the existing leading-frame handling, but never discard the final
+    // vocoder frame: the generated test WAV ended during audible speech.
+    static float[] trimLeadingFrame(float[] audio,int frame){
+        return audio.length>frame*2?Arrays.copyOfRange(audio,frame,audio.length):audio;
+    }
     float[] synthesize(String text)throws Exception {
         return synthesize(text, phase -> {});
     }
@@ -88,7 +94,7 @@ final class BlueVoice implements AutoCloseable {
             float[] z=new float[x.values.length];for(int c=0;c<channels;c++)for(int t=0;t<time;t++)for(int f=0;f<factor;f++){int cf=c*factor+f;z[c*time*factor+t*factor+f]=x.values[cf*time+t]/scale*std[cf]+mean[cf];}x=new Tensor(z,1,channels,time*factor);
         }
         float[] audio=run(vocoder,Map.of("latent",x),null).values;
-        int trim=audio.length>frame*2?frame:0;audio=Arrays.copyOfRange(audio,trim,audio.length-trim);
+        audio=trimLeadingFrame(audio,frame);
         float peak=0;for(float v:audio){if(!Float.isFinite(v))throw new IOException("Non-finite synthesized audio");peak=Math.max(peak,Math.abs(v));}
         if(audio.length==0)throw new IOException("Empty synthesized audio");if(peak>.95f)for(int i=0;i<audio.length;i++)audio[i]*=.95f/peak;
         lastAcousticMs=(System.nanoTime()-acousticStart)/1000000;return audio;

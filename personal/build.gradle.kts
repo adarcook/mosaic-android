@@ -10,8 +10,8 @@ android {
         applicationId = "life.mosaic.tensorllm"
         minSdk = 31
         targetSdk = 35
-        versionCode = 39
-        versionName = "0.34-personal-generated-audio-diagnostics"
+        versionCode = 40
+        versionName = "0.35-personal-tts-tail"
         ndk { abiFilters += "arm64-v8a" }
         testInstrumentationRunner = "life.mosaic.tensorllm.MemoryAcceptance"
     }

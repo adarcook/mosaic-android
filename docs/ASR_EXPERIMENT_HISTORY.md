@@ -1426,3 +1426,8 @@ Exact-head code37 CI and signed update passed; three physical foreground turns c
 ### ASR-47 follow-up — audible reply truncation, 2026-12-24
 
 Code38 diagnostic trace isolated a listener-observed truncation to after correct ASR and complete Gemma output. Both TTS chunks report playback head equal to written/generated frames (64512 and 49152 at 44.1kHz), although the owner heard the second sentence cut mid-sentence. This is not acoustic completion evidence. The owner approved bounded app-private generated-test WAV capture only, never raw microphone audio, to compare synthesized content with what was heard. Code39 candidate introduces that diagnostic export and no recognition/model/playback changes; exact-head CI, device reproduction and acoustic isolation remain pending. See [acceptance record](personal-offline-voice.md).
+
+
+### ASR-47 follow-up — same-waveform isolation, 2026-12-24
+
+Code39 synthetic generated-output WAV reproduced the final-word cut in the second chunk, even when the exact file was independently played from Windows. ASR and full LLM/TTS text/IPA were intact; generated frame counts equaled Pixel playback head. Existing BlueVoice code trims 3072 samples (69.66ms at 44.1kHz) from both edges; the cropped second chunk ends with measurable active audio. Code40 retains the final vocoder frame while preserving all other inference, normalization and playback behavior. This tests a specific hypothesis; do not claim audible recovery until owner confirms the same fixture. [Acceptance record](personal-offline-voice.md). No private audio or transcript committed; no ASR change.
