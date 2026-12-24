@@ -1,6 +1,6 @@
 # Mosaic Android
 
-The single Android application for the Mosaic personal system.
+**Current product:** the Pixel-local, Hebrew-speaking Personal Second Brain. Follow the [single live task](https://github.com/adarcook/mosaic-docs/blob/main/engineering/CURRENT_TASK.md) and the [canonical roadmap](https://github.com/adarcook/mosaic-docs/blob/main/ROADMAP.md). Main is the working baseline; earlier branches and PRs are reference only. P0 requires the existing manual voice host and restart-safe local memory, not notification tools, nutrition, Firebase or Windows. The standalone voice build is not the nutrition app; do not assume its storage uses root Room. The dated experiment and domain material below is reference, not the active feature queue.
 
 ## Voice interface development baseline
 
@@ -18,7 +18,7 @@ into the separate nutrition `app` module. See [UI](docs/voice-ui-observability.m
 [WhatsApp routing](docs/whatsapp-intent-routing.md) and
 [spoken links](docs/notification-spoken-links.md) for implementation and evidence.
 Generalized tool routing, personal command mappings, sustained wake reliability
-and battery acceptance remain follow-up work. Historical experiment results below
+and battery acceptance are deferred until the canonical roadmap requires them. Historical experiment results below
 remain dated evidence rather than a production-readiness claim.
 
 Mosaic Android is designed as one installed app with independently maintained product areas such as nutrition, photos, swimming, personal insights, settings, and synchronization.
