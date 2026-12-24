@@ -15,3 +15,7 @@ Candidate Personal 0.32/code 37 adds one explicit **שיחה קולית · לל�
 - Candidate build/CI, APK digest/certificate, installation, tests, and device timings are pending at proposal time. No local build or new installation was performed: the Windows connection became unavailable.
 - After successful exact-source CI and data-preserving matching-signer install, turn off Wi-Fi and mobile data (restore afterward), open Mosaic, tap the conversation button, speak a short non-private Hebrew request, tap stop. Confirm the response is relevant and its final word audible. Repeat three independent turns without app restart. Test a silent/failed turn and retry; test interruption and recovery. Record only stage timings and owner verdict, not content.
 - No milestone completion until actual microphone and owner-confirmed audio, regressions, and merged acceptance. Rollback: do not install pending candidates; retain the current signed app and all data/models. Review any rollback APK/version with owner before install.
+
+### First CI result
+
+Candidate `fa1191f27cd97b59914de512bd924b7be28ad78e`: Tensor gate 51550834618 and Zipformer gate 51550834622 passed. Android Build job 159322269875 failed at `:feature:voice:compileDebugJavaWithJavac`: LiteRT-LM 0.18.0 class-file major 65 (JDK 21) was read by JDK 17 (major 61). The integrated build job now uses JDK 21, matching the already-existing Tensor build requirement. Android target/source compatibility and runtime/model identities are unchanged. Exact corrected candidate CI and all physical gates remain pending.
