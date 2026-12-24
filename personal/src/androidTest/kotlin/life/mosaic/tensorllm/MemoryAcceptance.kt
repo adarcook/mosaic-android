@@ -68,6 +68,27 @@ class MemoryAcceptance : Instrumentation() {
                         check(journal.discard(memory.transcriptId))
                         check(journal.discard(previous.transcriptId))
                     }
+                    "voice_components" -> {
+                        // Synthetic input is a component/integration probe only.
+                        // Real microphone and listener acceptance remain manual.
+                        val before = File(targetContext.filesDir, "llm-sessions").list()?.toSet().orEmpty()
+                        val transcriptsBefore = journal.transcripts().size
+                        check(runCatching { voice.respond("") {} }.exceptionOrNull() is IllegalArgumentException)
+                        repeat(2) { turn ->
+                            val timings = Bundle()
+                            val request = transcribe(voice, "מה הצבע של השמיים ביום בהיר?", "שמיים", timings)
+                            val response = measured(timings, "gemma_ms") { voice.respond(request) {} }
+                            check(response.getString("backend") == "NPU")
+                            check(response.getString("answer").orEmpty().isNotBlank())
+                            copyMetrics(timings, "gemma", response, "verify_ms", "load_ms", "generate_ms")
+                            val speech = measured(timings, "tts_ms") { voice.speak(response.getString("answer").orEmpty()) {} }
+                            copyMetrics(timings, "tts", speech, "verify_ms", "load_ms", "synthesis_ms", "playback_ms",
+                                "playback_head_frames")
+                            for (key in timings.keySet()) report.putLong("turn_${turn + 1}_$key", timings.getLong(key))
+                        }
+                        check(File(targetContext.filesDir, "llm-sessions").list()?.toSet().orEmpty() == before)
+                        check(journal.transcripts().size == transcriptsBefore)
+                    }
                     "gate" -> {
                         val token = "ניסיון מועמד ${SystemClock.elapsedRealtime()}"
                         val source = archive(journal, token, report)
@@ -81,7 +102,7 @@ class MemoryAcceptance : Instrumentation() {
                         check(journal.discard(temporary))
                         check(journal.transcripts().none { it.id == temporary })
                     }
-                    else -> error("Expected store, update, retrieve or gate")
+                    else -> error("Expected store, update, retrieve, gate or voice_components")
                 }
             }
             report.putString("result", "pass")

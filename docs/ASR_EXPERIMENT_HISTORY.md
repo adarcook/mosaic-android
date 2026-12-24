@@ -1412,3 +1412,7 @@ repeatability, interruption privacy and reboot gates remain open.
 ראש ההשמעה התקדם ב־110,592 מסגרות. ללא מדידת מיקרופון, דירוג בהירות
 אנושי או השוואת ביצועים מבוקרת. לא נמדדו פרופיל חום, WER או טעינת מודלים
 חלופיים. המדידות ומזהה ה־APK נמצאים ב[רשומת P0](personal-memory-p0.md).
+
+## ASR-47 / M-VOICE-01 — integrated manual offline voice, 2026-12-24
+
+Source baseline c0b5ebc8c232353e6f83d96fc74aa37deeaa28a7, installed Personal 0.31/code36 APK SHA-256 48a3f49d5d68a86280eebc7432aca2c64a9c6b64941683ec69c37e1fb961c5b8, Zipformer 0.10.1/code12. Source gap: Personal's microphone/Zipformer route led to lexical memory retrieval, not Gemma. Candidate shares the pinned Gemma worker with the standalone host, adds a memory-free manual conversation and sequential worker death gate. No ASR model, threshold, CPU backend, PCM window or decoding changes. See [proposal and acceptance record](personal-offline-voice.md). Windows connection lost during work; candidate tests, exact APK identity, install, actual microphone, timings and listener acceptance pending. No physical result or ASR quality claim.

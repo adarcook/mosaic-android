@@ -39,8 +39,20 @@ jobs:
       - name: Compile app
         run: ./gradlew :app:assembleDebug
 
+      - name: Prepare pinned Tensor dispatch (no model weights)
+        run: python3 scripts/prepare_tensor_llm.py
+
       - name: Build Personal Second Brain and its device acceptance runner
         run: ./gradlew :personal:assembleDebug :personal:assembleDebugAndroidTest
+
+      - name: Verify Personal Tensor dispatch
+        run: python3 scripts/verify_tensor_llm_apk.py personal/build/outputs/apk/debug/personal-debug.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mosaic-personal-apk
+          path: personal/build/outputs/apk/debug/personal-debug.apk
+          if-no-files-found: error
 
       - name: Test STT model-pack upgrade
         run: python3 -m unittest discover -s scripts -p 'test_*.py'

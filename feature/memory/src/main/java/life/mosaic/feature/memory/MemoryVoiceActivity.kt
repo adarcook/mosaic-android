@@ -42,6 +42,7 @@ class MemoryVoiceActivity : ComponentActivity() {
         private set
     internal var recording by mutableStateOf(false)
         private set
+    internal val isConversation: Boolean get() = conversationTurn
     internal var temporaryMode by mutableStateOf(false)
     internal var canStore by mutableStateOf(false)
         private set
@@ -50,8 +51,10 @@ class MemoryVoiceActivity : ComponentActivity() {
     internal var sources by mutableStateOf<List<MemoryTranscriptEntity>>(emptyList())
         private set
     private var transcriptId: String? = null
+    private var pendingConversation = false
+    private var conversationTurn = false
     private val microphone = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) record() else status = "נדרשת הרשאת מיקרופון כדי להקליט"
+        if (granted) record(pendingConversation) else status = "נדרשת הרשאת מיקרופון כדי להקליט"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -66,16 +69,22 @@ class MemoryVoiceActivity : ComponentActivity() {
         }
     }
 
-    internal fun startVoice() {
+    internal fun startVoice() = requestRecording(false)
+
+    internal fun startConversation() = requestRecording(true)
+
+    private fun requestRecording(conversation: Boolean) {
         if (busy) return
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) record()
+        pendingConversation = conversation
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) record(conversation)
         else microphone.launch(Manifest.permission.RECORD_AUDIO)
     }
 
-    private fun record() {
+    private fun record(conversation: Boolean) {
         val temporary = temporaryMode
         runOperation("פותח מיקרופון") {
             expiration?.cancel()
+            conversationTurn = conversation
             transcript = ""
             answer = ""
             transcriptId = null
@@ -99,6 +108,17 @@ class MemoryVoiceActivity : ComponentActivity() {
             transcript = asr.getString("transcript").orEmpty()
             check(transcript.any { it.isLetterOrDigit() })
             report("asr_worker", asr, "verify_ms", "load_ms", "compute_ms")
+            if (conversation) {
+                status = "מכין תשובה מקומית עם Gemma"
+                val gemma = timed("Gemma", "gemma") { voice.respond(transcript) { status = it.getString("text", status) } }
+                report("gemma_worker", gemma, "verify_ms", "load_ms", "generate_ms", "conversation_cleanup_ms")
+                answer = gemma.getString("answer").orEmpty()
+                status = "מכין הקראה מקומית"
+                val speech = timed("הקראה", "tts") { voice.speak(answer) { status = it.getString("text", status) } }
+                report("blue_worker", speech, "verify_ms", "load_ms", "synthesis_ms", "playback_ms", "playback_head_frames")
+                status = "ההקראה הסתיימה · השיחה לא נשמרה"
+                return@runOperation
+            }
             if (temporary) {
                 expiration = lifecycleScope.launch {
                     delay(TEMPORARY_MILLIS)
@@ -172,6 +192,7 @@ class MemoryVoiceActivity : ComponentActivity() {
     }
 
     internal fun useAsQuery() {
+        if (conversationTurn) return
         val query = transcript
         if (query.isBlank()) return
         runOperation("מחפש בזיכרון") {
@@ -236,7 +257,7 @@ class MemoryVoiceActivity : ComponentActivity() {
 
     override fun onStop() {
         operation?.cancel()
-        if (expiration?.isActive == true) {
+        if (conversationTurn || expiration?.isActive == true) {
             expiration?.cancel()
             transcript = ""
             answer = ""

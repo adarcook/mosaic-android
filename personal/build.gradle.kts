@@ -10,8 +10,8 @@ android {
         applicationId = "life.mosaic.tensorllm"
         minSdk = 31
         targetSdk = 35
-        versionCode = 36
-        versionName = "0.31-personal-memory"
+        versionCode = 37
+        versionName = "0.32-personal-voice"
         ndk { abiFilters += "arm64-v8a" }
         testInstrumentationRunner = "life.mosaic.tensorllm.MemoryAcceptance"
     }
@@ -20,6 +20,8 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    // Same pinned G5 dispatch prepared by the existing Tensor runtime script.
+    sourceSets.getByName("main").jniLibs.srcDir("../poc/tensor-llm/src/main/jniLibs")
     packaging {
         jniLibs.useLegacyPackaging = true
         jniLibs.keepDebugSymbols += "**/libLiteRtDispatch_GoogleTensor.so"
