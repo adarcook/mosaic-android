@@ -1421,3 +1421,8 @@ Source baseline c0b5ebc8c232353e6f83d96fc74aa37deeaa28a7, installed Personal 0.3
 ### ASR-47 follow-up - 2026-12-24
 
 Exact-head code37 CI and signed update passed; three physical foreground turns completed all stages in one host process. Owner reported clear speech but inaccurate arithmetic response; no per-stage content existed to attribute the error, and offline mode was not established. The next candidate adds only an opt-in, debug-only app-private test trace (transcript, actual prompt/answer, normalized/chunk/phoneme text and phase metrics). No raw audio, no ASR model/decoder/window changes, no new memory behavior, and no private trace committed. Exact CI and device test pending. See [acceptance record](personal-offline-voice.md).
+
+
+### ASR-47 follow-up — audible reply truncation, 2026-12-24
+
+Code38 diagnostic trace isolated a listener-observed truncation to after correct ASR and complete Gemma output. Both TTS chunks report playback head equal to written/generated frames (64512 and 49152 at 44.1kHz), although the owner heard the second sentence cut mid-sentence. This is not acoustic completion evidence. The owner approved bounded app-private generated-test WAV capture only, never raw microphone audio, to compare synthesized content with what was heard. Code39 candidate introduces that diagnostic export and no recognition/model/playback changes; exact-head CI, device reproduction and acoustic isolation remain pending. See [acceptance record](personal-offline-voice.md).

@@ -93,11 +93,14 @@ class MemoryAcceptance : Instrumentation() {
                     "voice_diagnostics" -> {
                         val diagnostics = VoiceDiagnostics(targetContext)
                         val file = File(targetContext.cacheDir, "voice-diagnostics.jsonl")
+                        val wave = File(targetContext.cacheDir, "voice-diagnostic-generated.wav")
                         check(!diagnostics.enabled)
                         val previous = if (file.exists()) file.readText() else null
+                        val previousWave = if (wave.exists()) wave.readBytes() else null
                         diagnostics.begin()
                         diagnostics.event("disabled", "fixture")
                         check((if (file.exists()) file.readText() else null) == previous)
+                        check(if (previousWave == null) !wave.exists() else wave.readBytes().contentEquals(previousWave))
                         diagnostics.enable(true)
                         try {
                             diagnostics.begin()
@@ -126,15 +129,27 @@ class MemoryAcceptance : Instrumentation() {
                             check(fields.any { it.optString("chunk_text").isNotBlank() })
                             check(fields.any { it.optString("phonemes").isNotBlank() })
                             check(fields.any { it.optLong("playback_head_frames") > 0 })
+                            val exported = fields.filter { it.has("wav_frames") }
+                            check(exported.isNotEmpty())
+                            var frames = 0
+                            for (chunk in exported) {
+                                check(chunk.getInt("wav_start_frame") == frames)
+                                frames += chunk.getInt("wav_frames")
+                            }
+                            val header = ByteBuffer.wrap(wave.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
+                            check(header.getInt(24) == exported.first().getInt("sample_rate"))
+                            check(header.getInt(40) == frames * 2 && wave.length() == 44L + frames * 2)
+                            report.putInt("generated_wave_frames", frames)
                             val lines = entries.size
                             diagnostics.begin()
+                            check(!wave.exists())
                             diagnostics.event("turn", "second_fixture")
                             diagnostics.finish()
                             check(file.readLines().size > lines)
                             report.putInt("diagnostic_events", lines)
                         } finally {
                             diagnostics.enable(false)
-                            check(!file.exists())
+                            check(!file.exists() && !wave.exists())
                         }
                     }
                     "gate" -> {

@@ -12,21 +12,27 @@ import java.util.UUID
 class VoiceDiagnostics(context: Context) {
     val available = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     private val file = File(context.cacheDir, "voice-diagnostics.jsonl")
+    private val generatedWave = File(context.cacheDir, "voice-diagnostic-generated.wav")
     var enabled = false
         private set
     private var turn: String? = null
 
     fun enable(value: Boolean) {
         check(available)
-        if (file.exists()) check(file.delete()) { "Could not clear diagnostic journal" }
+        for (artifact in listOf(file, generatedWave)) clear(artifact)
         enabled = value
         turn = null
     }
 
     fun begin() {
         if (!enabled) return
+        clear(generatedWave) // Only the latest opted-in turn has an output WAV.
         turn = UUID.randomUUID().toString()
         event("turn", "start")
+    }
+
+    private fun clear(artifact: File) {
+        if (artifact.exists()) check(artifact.delete()) { "Could not clear diagnostic artifact" }
     }
 
     fun finish() { turn = null }

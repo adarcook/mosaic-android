@@ -64,7 +64,7 @@ internal fun MemoryScreen(activity: MemoryVoiceActivity) {
                         Switch(activity.diagnosticsEnabled, activity::setDiagnostics, enabled = !activity.busy)
                         Text("לוגים מלאים לבדיקה בלבד (ללא מידע אישי)")
                     }
-                    if (activity.diagnosticsEnabled) Text("התמלול, התשובה וההגייה נשמרים מקומית. השתמש רק בשאלות בדיקה.", style = MaterialTheme.typography.bodySmall)
+                    if (activity.diagnosticsEnabled) Text("התמלול, התשובה והקול שנוצר נשמרים זמנית במכשיר. לא מוקלט שמע מהמיקרופון לקובץ. השתמש רק בשאלות בדיקה.", style = MaterialTheme.typography.bodySmall)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Switch(activity.temporaryMode, { activity.temporaryMode = it }, enabled = !activity.busy)

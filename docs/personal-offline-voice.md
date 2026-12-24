@@ -42,3 +42,17 @@ adb -d shell run-as life.mosaic.tensorllm cat cache/voice-diagnostics.jsonl
 ```
 
 The trace has correlated turn IDs, monotonic and wall timestamps, capture metadata, ASR transcript and worker metrics, exact Gemma system/user prompt and answer, BlueTTS normalization/chunks/phonemes and playback metrics, worker errors and terminal state. A test phase (`voice_diagnostics`) checks disabled behavior, full synthetic ASR/Gemma/TTS trace, PCM exclusion, multiple turns and explicit deletion using the existing instrumentation runner. Do not run it over a journal that has not yet been exported. Exact-head CI, installation, instrumentation and manual listener validation are still pending; this addition does not change ASR, Gemma or TTS model behavior. Do not merge until owner acceptance.
+
+
+### Owner-reported playback truncation on candidate code38, 2026-12-24
+
+Exact head `49e81cc3017af5d8fe05f52e6d3a518f56e10254` passed Android Build/Tensor/Zipformer CI and was installed with matching signer, code38. Two explicit synthetic microphone turns completed end-to-end in PID 7714. ASR/Gemma/TTS stage totals: 2601/8341/14137 ms and 2836/7814/10871 ms. For the second turn, the diagnostic trace verifies accurate ASR, complete relevant Gemma text, identical normalized TTS text, two complete text chunks and IPA sequences. Both chunks report all frames written and playback head reached the final frame (64512 and 49152 at 44.1kHz, respectively). The owner heard truncation mid-second sentence. The playback head is not acoustic proof; there is no retained source waveform for that failed turn, so synthesis versus physical playback cannot yet be distinguished. Radios were observed enabled; offline/repeated audible acceptance is still pending. No private content or recordings committed.
+
+Owner approved **only generated test response audio**, never microphone capture, temporarily in app-private cache. Code39 adds a PCM16 mono WAV of the exact synthesized samples (quantized from float before AudioTrack), with per-chunk start frame, length and sample rate in the existing test trace. No playback/model/ASR behavior changes; no new memory or audio recording. Only the latest explicit diagnostic turn has a WAV, bounded to 4 MiB of PCM; the next test turn or explicit switch change removes the previous output. It remains local until ADB export; do not use personal content. Standard WAV headers are updated after each append so partial test failures retain earlier valid chunks.
+
+```powershell
+adb -d shell run-as life.mosaic.tensorllm ls -l cache/voice-diagnostic-generated.wav
+# Binary-safe transfer of the generated test WAV: use adb exec-out and a binary-safe local writer.
+```
+
+Existing test phase checks chunk offsets, header and explicit deletion; new JVM test verifies PCM order, bounds and error behavior. Candidate CI/device validation and comparison of the same generated samples on an independent playback path remain pending. No claim of a truncation fix until validated.

@@ -39,6 +39,7 @@ public final class TtsService extends Service {
             metrics.putBoolean("engine_reused",reused);metrics.putString("verification_mode",reused?"loaded_engine_metadata":verificationCached?"session_receipt_metadata":"full_sha256");metrics.putLong("verify_ms",verifyMs);metrics.putLong("load_ms",loadMs);metrics.putString("g2p_load_policy",RenikudFrontend.LOAD_POLICY);
             if(request.getBoolean("prepare",false)){if(request.getBoolean("feedback_clips",false)){send(reply,2,"מכין משפטי משוב קולי לשימוש ללא מסך…",null);long cueStart=SystemClock.elapsedRealtime();FeedbackClips.prepare(getFilesDir(),voice);metrics.putLong("feedback_prepare_ms",SystemClock.elapsedRealtime()-cueStart);metrics.putBoolean("feedback_ready",true);}metrics.putString("verification_mode",reused?"loaded_engine_metadata":verificationCached?"session_receipt_metadata":"full_sha256");metrics.putBoolean("prepared",true);life.mosaic.models.WarmMemory.add(this,metrics);busy=false;send(reply,4,"מנוע הקול מוכן",metrics);return;}
             life.mosaic.models.WarmMemory.beforeInference(this);voice.resetNoise();String normalized=VoiceText.normalize(request.getString("answer",""));List<String> chunks=VoiceText.chunks(normalized);
+            DiagnosticWave diagnosticWave=diagnostics?new DiagnosticWave(getCacheDir(),voice.rate):null;
             if(diagnostics){Bundle trace=new Bundle();trace.putString("normalized_text",normalized);trace.putInt("chunk_count",chunks.size());send(reply,2,"BlueTTS input",trace);}
                 for(int i=0;i<chunks.size();i++){
                     requirePrivateAccess(access);
@@ -50,6 +51,16 @@ public final class TtsService extends Service {
                     });synthesisMs+=SystemClock.elapsedRealtime()-phase;
                     g2pMs+=voice.lastG2pMs;acousticMs+=voice.lastAcousticMs;metrics.putLong("g2p_ms",g2pMs);metrics.putLong("acoustic_ms",acousticMs);metrics.putLong("synthesis_ms",synthesisMs);metrics.putInt("chunk_index",chunk);metrics.putInt("chunk_count",chunks.size());metrics.putInt("chunk_frames",audio.length);metrics.putInt("sample_rate",voice.rate);
                     requirePrivateAccess(access);
+                    if(diagnosticWave!=null){
+                        int startFrame=diagnosticWave.append(audio);
+                        Bundle trace=new Bundle();
+                        trace.putInt("chunk_index",chunk);
+                        trace.putInt("wav_start_frame",startFrame);
+                        trace.putInt("wav_frames",audio.length);
+                        trace.putInt("sample_rate",voice.rate);
+                        trace.putString("wav_file",DiagnosticWave.FILE_NAME);
+                        send(reply,2,"Generated test audio saved",trace);
+                    }
                     Bundle playing=new Bundle(metrics);playing.putBoolean("speech_playback",true);send(reply,2,"מקריא "+(i+1)+"/"+chunks.size()+"…",playing);phase=SystemClock.elapsedRealtime();play(audio,voice.rate,metrics,access,life.mosaic.audio.HeadsetAudio.read(request));playMs+=SystemClock.elapsedRealtime()-phase;samples+=audio.length;metrics.putLong("playback_ms",playMs);send(reply,2,"מקטע קול הושלם",new Bundle(metrics));
                 }
                 Bundle data=new Bundle(metrics);data.putLong("verify_ms",verifyMs);data.putLong("load_ms",loadMs);data.putLong("synthesis_ms",synthesisMs);data.putLong("g2p_ms",g2pMs);data.putLong("acoustic_ms",acousticMs);data.putLong("playback_ms",playMs);data.putDouble("audio_seconds",samples/(double)voice.rate);if(access==Access.PUBLIC)data.putString("normalized_text",normalized);data.putString("backend","BlueTTS 2.5 + RenikudPlus / CPU / 2 threads");
