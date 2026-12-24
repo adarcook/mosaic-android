@@ -60,20 +60,21 @@ class MemoryVoice(private val context: Context) {
         }
     }
 
-    suspend fun transcribe(pcm: ByteArray, phase: (Bundle) -> Unit): Bundle {
+    suspend fun transcribe(pcm: ByteArray, diagnostics: Boolean = false, phase: (Bundle) -> Unit): Bundle {
         val output = call(ComponentName("life.mosaic.zipformergate",
             "life.mosaic.zipformergate.ZipformerVoiceService"), 40_000,
-            Bundle().apply { putByteArray("pcm16", pcm) }, phase)
+            Bundle().apply { putByteArray("pcm16", pcm); putBoolean("voice_diagnostics", diagnostics) }, phase)
         check(output.getString("asr_engine") == "zipformer")
         return output
     }
 
-    suspend fun respond(text: String, phase: (Bundle) -> Unit): Bundle {
+    suspend fun respond(text: String, diagnostics: Boolean = false, phase: (Bundle) -> Unit): Bundle {
         require(text.any { it.isLetterOrDigit() })
         val output = call(ComponentName(context.packageName, "life.mosaic.tensorllm.GemmaService"),
             240_000, Bundle().apply {
                 putString("text", text)
                 putBoolean("local_voice", true)
+                putBoolean("voice_diagnostics", diagnostics)
                 putString("foreground_session", UUID.randomUUID().toString())
             }, phase)
         check(output.getString("backend") == "NPU")
@@ -81,11 +82,12 @@ class MemoryVoice(private val context: Context) {
         return output
     }
 
-    suspend fun speak(text: String, phase: (Bundle) -> Unit): Bundle {
+    suspend fun speak(text: String, diagnostics: Boolean = false, phase: (Bundle) -> Unit): Bundle {
         val output = call(ComponentName(context.packageName, "life.mosaic.tensorllm.TtsService"),
             120_000, Bundle().apply {
                 putString("answer", text)
                 putBoolean("local_memory", true)
+                putBoolean("voice_diagnostics", diagnostics)
                 putString("foreground_session", UUID.randomUUID().toString())
             }, phase)
         check(output.getDouble("audio_seconds") > 0 &&
@@ -111,9 +113,21 @@ class MemoryVoice(private val context: Context) {
         }
         val reply = Messenger(Handler(Looper.getMainLooper()) { message ->
             if (!result.isCompleted) when (message.what) {
-                2 -> phase(message.data)
-                4 -> result.complete(message.data)
-                5 -> result.completeExceptionally(IOException("Local voice worker failed"))
+                2 -> try { phase(message.data) } catch (error: Exception) {
+                    result.completeExceptionally(error)
+                }
+                4, 5 -> {
+                    if (request.getBoolean("voice_diagnostics")) {
+                        val details = Bundle(message.data).apply {
+                            putString("ipc_event", if (message.what == 4) "result" else "error")
+                        }
+                        try { phase(details) } catch (error: Exception) {
+                            result.completeExceptionally(error)
+                        }
+                    }
+                    if (message.what == 4) result.complete(message.data)
+                    else result.completeExceptionally(IOException("Local voice worker failed"))
+                }
             }
             true
         })

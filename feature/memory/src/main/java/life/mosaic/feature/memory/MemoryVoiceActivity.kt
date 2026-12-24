@@ -28,6 +28,10 @@ import life.mosaic.core.database.memory.MemoryJournal
 class MemoryVoiceActivity : ComponentActivity() {
     private lateinit var journal: MemoryJournal
     private lateinit var voice: MemoryVoice
+    private lateinit var diagnostics: VoiceDiagnostics
+    internal var diagnosticsEnabled by mutableStateOf(false)
+        private set
+    internal val diagnosticsAvailable get() = diagnostics.available
     private var operation: Job? = null
     private var expiration: Job? = null
     internal var transcript by mutableStateOf("")
@@ -62,6 +66,7 @@ class MemoryVoiceActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         journal = MemoryJournal(this)
         voice = MemoryVoice(this)
+        diagnostics = VoiceDiagnostics(this)
         setContent { MaterialTheme { MemoryScreen(this) } }
         runOperation("פותח את הזיכרון המקומי") {
             refresh()
@@ -73,6 +78,21 @@ class MemoryVoiceActivity : ComponentActivity() {
 
     internal fun startConversation() = requestRecording(true)
 
+    internal fun setDiagnostics(value: Boolean) {
+        if (busy || !diagnostics.available) return
+        try {
+            diagnostics.enable(value)
+            diagnosticsEnabled = value
+        } catch (error: Exception) {
+            status = "Diagnostic journal unavailable: ${error.javaClass.simpleName}"
+        }
+    }
+
+    private fun voicePhase(stage: String, output: Bundle) {
+        status = output.getString("text", status)
+        diagnostics.event(stage, output.getString("ipc_event", "phase"), output)
+    }
+
     private fun requestRecording(conversation: Boolean) {
         if (busy) return
         pendingConversation = conversation
@@ -82,9 +102,11 @@ class MemoryVoiceActivity : ComponentActivity() {
 
     private fun record(conversation: Boolean) {
         val temporary = temporaryMode
+        val test = conversation && diagnosticsEnabled
         runOperation("פותח מיקרופון") {
             expiration?.cancel()
             conversationTurn = conversation
+            if (test) diagnostics.begin()
             transcript = ""
             answer = ""
             transcriptId = null
@@ -101,7 +123,11 @@ class MemoryVoiceActivity : ComponentActivity() {
             recording = false
             status = "מתמלל במכשיר"
             val asr = try {
-                timed("תמלול", "asr") { voice.transcribe(pcm) { status = it.getString("text", status) } }
+                diagnostics.event("capture", "pcm_metadata", Bundle().apply {
+                    putInt("bytes", pcm.size)
+                    putInt("sample_rate", 16_000)
+                })
+                timed("תמלול", "asr") { voice.transcribe(pcm, test) { voicePhase("asr", it) } }
             } finally {
                 pcm.fill(0)
             }
@@ -110,12 +136,13 @@ class MemoryVoiceActivity : ComponentActivity() {
             report("asr_worker", asr, "verify_ms", "load_ms", "compute_ms")
             if (conversation) {
                 status = "מכין תשובה מקומית עם Gemma"
-                val gemma = timed("Gemma", "gemma") { voice.respond(transcript) { status = it.getString("text", status) } }
+                val gemma = timed("Gemma", "gemma") { voice.respond(transcript, test) { voicePhase("gemma", it) } }
                 report("gemma_worker", gemma, "verify_ms", "load_ms", "generate_ms", "conversation_cleanup_ms")
                 answer = gemma.getString("answer").orEmpty()
                 status = "מכין הקראה מקומית"
-                val speech = timed("הקראה", "tts") { voice.speak(answer) { status = it.getString("text", status) } }
+                val speech = timed("הקראה", "tts") { voice.speak(answer, test) { voicePhase("tts", it) } }
                 report("blue_worker", speech, "verify_ms", "load_ms", "synthesis_ms", "playback_ms", "playback_head_frames")
+                diagnostics.event("turn", "complete")
                 status = "ההקראה הסתיימה · השיחה לא נשמרה"
                 return@runOperation
             }
@@ -226,14 +253,20 @@ class MemoryVoiceActivity : ComponentActivity() {
             try {
                 action()
             } catch (_: TimeoutCancellationException) {
+                runCatching { diagnostics.event("turn", "timeout") }
                 status = "המנוע המקומי לא השלים את הפעולה בזמן"
             } catch (cancelled: CancellationException) {
+                runCatching { diagnostics.event("turn", "cancelled") }
                 status = "הפעולה הופסקה"
                 throw cancelled
             } catch (error: Exception) {
+                runCatching { diagnostics.event("turn", "error", Bundle().apply {
+                    putString("error", error.stackTraceToString())
+                }) }
                 Log.i(TAG, "state=error kind=" + error.javaClass.simpleName)
                 status = "הפעולה נכשלה · בדקו הרשאת מיקרופון והתקנת מנועי הקול"
             } finally {
+                diagnostics.finish()
                 recording = false
                 busy = false
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -243,8 +276,10 @@ class MemoryVoiceActivity : ComponentActivity() {
 
     private suspend fun <T> timed(label: String, stage: String, action: suspend () -> T): T {
         val start = SystemClock.elapsedRealtime()
+        diagnostics.event(stage, "start")
         val result = action()
         val duration = SystemClock.elapsedRealtime() - start
+        diagnostics.event(stage, "end", Bundle().apply { putLong("duration_ms", duration) })
         timings = timings + (label to duration)
         Log.i(TAG, "stage=$stage elapsed_ms=$duration")
         return result
@@ -257,6 +292,8 @@ class MemoryVoiceActivity : ComponentActivity() {
 
     override fun onStop() {
         operation?.cancel()
+        diagnostics.stop()
+        diagnosticsEnabled = false
         if (conversationTurn || expiration?.isActive == true) {
             expiration?.cancel()
             transcript = ""

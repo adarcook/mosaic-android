@@ -10,8 +10,8 @@ android {
         applicationId = "life.mosaic.tensorllm"
         minSdk = 31
         targetSdk = 35
-        versionCode = 37
-        versionName = "0.32-personal-voice"
+        versionCode = 38
+        versionName = "0.33-personal-voice-diagnostics"
         ndk { abiFilters += "arm64-v8a" }
         testInstrumentationRunner = "life.mosaic.tensorllm.MemoryAcceptance"
     }

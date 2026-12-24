@@ -33,6 +33,8 @@ public class GemmaService extends Service {
     private void run(Messenger reply, Bundle data) {
         if (handleSpecialRequest(reply, data)) return;
         Conversation conversation = null; File journal = null;
+        final boolean diagnostics = data.getBoolean("local_voice", false) && data.getBoolean("voice_diagnostics", false)
+                && (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
         try {
             if (!"Google".equalsIgnoreCase(Build.MANUFACTURER)
                     || !Build.SOC_MODEL.toLowerCase(java.util.Locale.ROOT).contains("tensor g5"))
@@ -72,6 +74,14 @@ public class GemmaService extends Service {
             String prompt = "התמליל לבדיקה:\n<transcript>\n" + text + "\n</transcript>\n"
                     + "בקשת המשתמש: " + (question.trim().isEmpty() ? "סכם את השיחה והצג נקודות עיקריות ומשימות שהוזכרו." : question);
             if (voice) prompt = text;
+            if (diagnostics) {
+                Bundle trace = new Bundle();
+                trace.putString("system_prompt", ModelSpec.LOCAL_VOICE_SYSTEM);
+                trace.putString("prompt", prompt);
+                trace.putString("runtime", "LiteRT-LM 0.18.0");
+                trace.putString("backend", "NPU");
+                send(reply, 2, "Gemma input", 0, trace);
+            }
             conversation.sendMessageAsync(prompt, new MessageCallback() {
                 @Override public void onMessage(com.google.ai.edge.litertlm.Message chunk) {
                     String value = chunk.toString();
@@ -113,7 +123,9 @@ public class GemmaService extends Service {
             if (journal != null) try { append(journal, new JSONObject().put("type", "end").put("state", "error")
                     .put("error", error.toString()).put("cleanup_pending", true)); } catch (Exception ignored) { }
             if (data.getBoolean("local_voice", false)) {
-                busy=false; send(reply, 5, "Local Gemma failed", 0); return;
+                Bundle trace = new Bundle();
+                if (diagnostics) trace.putString("error", android.util.Log.getStackTraceString(error));
+                busy=false; send(reply, 5, "Local Gemma failed", 0, trace); return;
             }
             busy=false;send(reply, 5, "המודל לא השלים תשובה: " + error + (journal == null ? "" : "\nיומן: " + journal.getName()), 0);
         } finally {

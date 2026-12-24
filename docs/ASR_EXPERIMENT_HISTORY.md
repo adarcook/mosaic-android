@@ -1416,3 +1416,8 @@ repeatability, interruption privacy and reboot gates remain open.
 ## ASR-47 / M-VOICE-01 — integrated manual offline voice, 2026-12-24
 
 Source baseline c0b5ebc8c232353e6f83d96fc74aa37deeaa28a7, installed Personal 0.31/code36 APK SHA-256 48a3f49d5d68a86280eebc7432aca2c64a9c6b64941683ec69c37e1fb961c5b8, Zipformer 0.10.1/code12. Source gap: Personal's microphone/Zipformer route led to lexical memory retrieval, not Gemma. Candidate shares the pinned Gemma worker with the standalone host, adds a memory-free manual conversation and sequential worker death gate. No ASR model, threshold, CPU backend, PCM window or decoding changes. See [proposal and acceptance record](personal-offline-voice.md). Windows connection lost during work; candidate tests, exact APK identity, install, actual microphone, timings and listener acceptance pending. No physical result or ASR quality claim.
+
+
+### ASR-47 follow-up - 2026-12-24
+
+Exact-head code37 CI and signed update passed; three physical foreground turns completed all stages in one host process. Owner reported clear speech but inaccurate arithmetic response; no per-stage content existed to attribute the error, and offline mode was not established. The next candidate adds only an opt-in, debug-only app-private test trace (transcript, actual prompt/answer, normalized/chunk/phoneme text and phase metrics). No raw audio, no ASR model/decoder/window changes, no new memory behavior, and no private trace committed. Exact CI and device test pending. See [acceptance record](personal-offline-voice.md).

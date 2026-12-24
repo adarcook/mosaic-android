@@ -9,6 +9,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import life.mosaic.core.database.memory.MemoryJournal
 import life.mosaic.feature.memory.MemoryVoice
+import life.mosaic.feature.memory.VoiceDiagnostics
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -89,6 +90,53 @@ class MemoryAcceptance : Instrumentation() {
                         check(File(targetContext.filesDir, "llm-sessions").list()?.toSet().orEmpty() == before)
                         check(journal.transcripts().size == transcriptsBefore)
                     }
+                    "voice_diagnostics" -> {
+                        val diagnostics = VoiceDiagnostics(targetContext)
+                        val file = File(targetContext.cacheDir, "voice-diagnostics.jsonl")
+                        check(!diagnostics.enabled)
+                        val previous = if (file.exists()) file.readText() else null
+                        diagnostics.begin()
+                        diagnostics.event("disabled", "fixture")
+                        check((if (file.exists()) file.readText() else null) == previous)
+                        diagnostics.enable(true)
+                        try {
+                            diagnostics.begin()
+                            diagnostics.event("capture", "fixture", Bundle().apply {
+                                putByteArray("pcm16", byteArrayOf(1, 2, 3))
+                            })
+                            val request = transcribe(voice, "מה הצבע של השמיים ביום בהיר", "שמיים", report, true) {
+                                diagnostics.event("asr", it.getString("ipc_event", "phase"), it)
+                            }
+                            val reply = voice.respond(request, true) {
+                                diagnostics.event("gemma", it.getString("ipc_event", "phase"), it)
+                            }
+                            voice.speak(reply.getString("answer").orEmpty(), true) {
+                                diagnostics.event("tts", it.getString("ipc_event", "phase"), it)
+                            }
+                            diagnostics.event("turn", "complete")
+                            diagnostics.finish()
+                            val entries = file.readLines().map { org.json.JSONObject(it) }
+                            check(entries.map { it.getString("turn_id") }.distinct().size == 1)
+                            val fields = entries.map { it.getJSONObject("details") }
+                            check(fields.none { it.has("pcm16") })
+                            check(fields.any { it.optString("transcript") == request })
+                            check(fields.any { it.optString("prompt") == request && it.has("system_prompt") })
+                            check(fields.any { it.optString("answer") == reply.getString("answer") })
+                            check(fields.any { it.optString("normalized_text").isNotBlank() })
+                            check(fields.any { it.optString("chunk_text").isNotBlank() })
+                            check(fields.any { it.optString("phonemes").isNotBlank() })
+                            check(fields.any { it.optLong("playback_head_frames") > 0 })
+                            val lines = entries.size
+                            diagnostics.begin()
+                            diagnostics.event("turn", "second_fixture")
+                            diagnostics.finish()
+                            check(file.readLines().size > lines)
+                            report.putInt("diagnostic_events", lines)
+                        } finally {
+                            diagnostics.enable(false)
+                            check(!file.exists())
+                        }
+                    }
                     "gate" -> {
                         val token = "ניסיון מועמד ${SystemClock.elapsedRealtime()}"
                         val source = archive(journal, token, report)
@@ -102,7 +150,7 @@ class MemoryAcceptance : Instrumentation() {
                         check(journal.discard(temporary))
                         check(journal.transcripts().none { it.id == temporary })
                     }
-                    else -> error("Expected store, update, retrieve, gate or voice_components")
+                    else -> error("Expected store, update, retrieve, gate, voice_components or voice_diagnostics")
                 }
             }
             report.putString("result", "pass")
@@ -115,7 +163,8 @@ class MemoryAcceptance : Instrumentation() {
         }
     }
 
-    private suspend fun transcribe(voice: MemoryVoice, text: String, expected: String, report: Bundle): String {
+    private suspend fun transcribe(voice: MemoryVoice, text: String, expected: String, report: Bundle,
+                                   diagnostics: Boolean = false, phase: (Bundle) -> Unit = {}): String {
         val pcm = measured(report, "fixture_render_ms") {
             val model = BlueVoice(File(targetContext.getExternalFilesDir(null), "blue-voice"))
             try {
@@ -136,7 +185,7 @@ class MemoryAcceptance : Instrumentation() {
             }
         }
         val result = try {
-            measured(report, "asr_ms") { withContext(Dispatchers.Main) { voice.transcribe(pcm) {} } }
+            measured(report, "asr_ms") { withContext(Dispatchers.Main) { voice.transcribe(pcm, diagnostics, phase) } }
         } finally {
             pcm.fill(0)
         }

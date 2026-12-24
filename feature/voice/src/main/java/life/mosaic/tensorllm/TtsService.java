@@ -23,6 +23,8 @@ public final class TtsService extends Service {
         long start=SystemClock.elapsedRealtime(),synthesisMs=0,playMs=0,g2pMs=0,acousticMs=0;long samples=0;Bundle metrics=new Bundle();
         final Access access=request.getBoolean("private_content",false)?Access.WHATSAPP
                 :request.getBoolean("local_memory",false)?Access.UNLOCKED_MEMORY:Access.PUBLIC;
+        final boolean diagnostics=access==Access.UNLOCKED_MEMORY && request.getBoolean("voice_diagnostics",false)
+                && (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0;
         try{
             requirePrivateAccess(access);
             File root=new File(getExternalFilesDir(null),"blue-voice");boolean reused=voice!=null;
@@ -37,17 +39,22 @@ public final class TtsService extends Service {
             metrics.putBoolean("engine_reused",reused);metrics.putString("verification_mode",reused?"loaded_engine_metadata":verificationCached?"session_receipt_metadata":"full_sha256");metrics.putLong("verify_ms",verifyMs);metrics.putLong("load_ms",loadMs);metrics.putString("g2p_load_policy",RenikudFrontend.LOAD_POLICY);
             if(request.getBoolean("prepare",false)){if(request.getBoolean("feedback_clips",false)){send(reply,2,"מכין משפטי משוב קולי לשימוש ללא מסך…",null);long cueStart=SystemClock.elapsedRealtime();FeedbackClips.prepare(getFilesDir(),voice);metrics.putLong("feedback_prepare_ms",SystemClock.elapsedRealtime()-cueStart);metrics.putBoolean("feedback_ready",true);}metrics.putString("verification_mode",reused?"loaded_engine_metadata":verificationCached?"session_receipt_metadata":"full_sha256");metrics.putBoolean("prepared",true);life.mosaic.models.WarmMemory.add(this,metrics);busy=false;send(reply,4,"מנוע הקול מוכן",metrics);return;}
             life.mosaic.models.WarmMemory.beforeInference(this);voice.resetNoise();String normalized=VoiceText.normalize(request.getString("answer",""));List<String> chunks=VoiceText.chunks(normalized);
+            if(diagnostics){Bundle trace=new Bundle();trace.putString("normalized_text",normalized);trace.putInt("chunk_count",chunks.size());send(reply,2,"BlueTTS input",trace);}
                 for(int i=0;i<chunks.size();i++){
                     requirePrivateAccess(access);
-                    final int chunk=i+1;for(String key:new java.util.ArrayList<>(metrics.keySet()))if(key.startsWith("playback_")||key.equals("chunk_playback_ms"))metrics.remove(key);
-                    send(reply,2,"מכין הקראה "+chunk+"/"+chunks.size()+"…",null);long phase=SystemClock.elapsedRealtime();float[] audio=voice.synthesize(chunks.get(i), detail -> send(reply,2,detail+" · "+chunk+"/"+chunks.size(),null));synthesisMs+=SystemClock.elapsedRealtime()-phase;
+                    final int chunk=i+1;
+                    if(diagnostics){Bundle trace=new Bundle();trace.putInt("chunk_index",chunk);trace.putString("chunk_text",chunks.get(i));send(reply,2,"BlueTTS chunk",trace);}
+                    for(String key:new java.util.ArrayList<>(metrics.keySet()))if(key.startsWith("playback_")||key.equals("chunk_playback_ms"))metrics.remove(key);
+                    send(reply,2,"מכין הקראה "+chunk+"/"+chunks.size()+"…",null);long phase=SystemClock.elapsedRealtime();float[] audio=voice.synthesize(chunks.get(i), detail -> send(reply,2,detail+" · "+chunk+"/"+chunks.size(),null), ipa -> {
+                        if(diagnostics){Bundle trace=new Bundle();trace.putInt("chunk_index",chunk);trace.putString("phonemes",ipa);send(reply,2,"BlueTTS phonemes",trace);}
+                    });synthesisMs+=SystemClock.elapsedRealtime()-phase;
                     g2pMs+=voice.lastG2pMs;acousticMs+=voice.lastAcousticMs;metrics.putLong("g2p_ms",g2pMs);metrics.putLong("acoustic_ms",acousticMs);metrics.putLong("synthesis_ms",synthesisMs);metrics.putInt("chunk_index",chunk);metrics.putInt("chunk_count",chunks.size());metrics.putInt("chunk_frames",audio.length);metrics.putInt("sample_rate",voice.rate);
                     requirePrivateAccess(access);
                     Bundle playing=new Bundle(metrics);playing.putBoolean("speech_playback",true);send(reply,2,"מקריא "+(i+1)+"/"+chunks.size()+"…",playing);phase=SystemClock.elapsedRealtime();play(audio,voice.rate,metrics,access,life.mosaic.audio.HeadsetAudio.read(request));playMs+=SystemClock.elapsedRealtime()-phase;samples+=audio.length;metrics.putLong("playback_ms",playMs);send(reply,2,"מקטע קול הושלם",new Bundle(metrics));
                 }
                 Bundle data=new Bundle(metrics);data.putLong("verify_ms",verifyMs);data.putLong("load_ms",loadMs);data.putLong("synthesis_ms",synthesisMs);data.putLong("g2p_ms",g2pMs);data.putLong("acoustic_ms",acousticMs);data.putLong("playback_ms",playMs);data.putDouble("audio_seconds",samples/(double)voice.rate);if(access==Access.PUBLIC)data.putString("normalized_text",normalized);data.putString("backend","BlueTTS 2.5 + RenikudPlus / CPU / 2 threads");
                 android.os.Debug.MemoryInfo memory=new android.os.Debug.MemoryInfo();android.os.Debug.getMemoryInfo(memory);data.putInt("worker_pss_kb",memory.getTotalPss());data.putInt("thermal_status",((PowerManager)getSystemService(POWER_SERVICE)).getCurrentThermalStatus());snapshot.requireUnchanged();life.mosaic.models.WarmMemory.add(this,data);busy=false;send(reply,4,"ההקראה הסתיימה",data);
-        }catch(Throwable error){busy=false;metrics.putLong("worker_elapsed_ms",SystemClock.elapsedRealtime()-start);send(reply,5,access!=Access.PUBLIC?"הקראת המידע הפרטי נעצרה; בדוק פתיחת נעילה והרשאה":error.toString(),metrics);}
+        }catch(Throwable error){busy=false;metrics.putLong("worker_elapsed_ms",SystemClock.elapsedRealtime()-start);if(diagnostics)metrics.putString("error",android.util.Log.getStackTraceString(error));send(reply,5,access!=Access.PUBLIC?"הקראת המידע הפרטי נעצרה; בדוק פתיחת נעילה והרשאה":error.toString(),metrics);}
     }
     private void requirePrivateAccess(Access access){
         if(access==Access.PUBLIC)return;
