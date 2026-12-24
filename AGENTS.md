@@ -1,5 +1,9 @@
 # Mosaic Android contributor instructions
 
+## Active product and task authority
+
+Read the [single living task in mosaic-docs/main](https://github.com/adarcook/mosaic-docs/blob/main/engineering/CURRENT_TASK.md) before any implementation, and follow its architecture, acceptance and evidence rules. Android main is the baseline; old branches are references only. The technical manager owns scope; Codex implements, tests and records concise dated progress in that same document, not a second task file. Do not implement while the documentation review is pending. The current milestone is the existing manual, offline Pixel voice path with durable correction and recall, before insight or background wake expansion. Preserve installed package IDs, existing approved UI, working model assets and the detailed ASR/CI evidence rules below. Routine recovery is implementer work; escalate only a genuine external blocker.
+
 ## ASR experiment documentation
 
 For any change or device-result analysis involving Whisper, Hebrew ASR, Tensor/LiteRT, decoder search, model weights, PCM windowing, transcript reconciliation or inference performance:
